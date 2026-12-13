@@ -41,4 +41,8 @@ replay_*.log
 
 # temporary files
 
-temp/
+.temp/
+
+# log files written when the tests run
+
+logs/

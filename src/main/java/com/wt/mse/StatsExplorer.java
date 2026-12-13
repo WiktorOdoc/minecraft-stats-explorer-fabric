@@ -1,30 +1,183 @@
 package com.wt.mse;
 
+import com.wt.mse.auth.AuthService;
+import com.wt.mse.auth.LoginRateLimiter;
+import com.wt.mse.auth.PasswordHasher;
+import com.wt.mse.auth.PasswordStore;
+import com.wt.mse.auth.SessionStore;
+import com.wt.mse.command.MseCommand;
+import com.wt.mse.config.ModConfig;
+import com.wt.mse.profile.HttpNicknameService;
+import com.wt.mse.profile.ProfileService;
+import com.wt.mse.services.PlayerStatsParser;
+import com.wt.mse.services.StatFormattingService;
+import com.wt.mse.services.StatPresentationService;
+import com.wt.mse.services.StatsFileService;
+import com.wt.mse.stats.BotDetector;
+import com.wt.mse.stats.MinecraftLiveStats;
+import com.wt.mse.stats.StatsRepository;
+import com.wt.mse.web.TlsContextFactory;
+import com.wt.mse.web.WebServer;
 import net.fabricmc.api.ModInitializer;
-
-import net.minecraft.resources.Identifier;
-
+import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
+import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.players.NameAndId;
+import net.minecraft.world.level.storage.LevelResource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-public class StatsExplorer implements ModInitializer {
-	public static final String MOD_ID = "stats-explorer";
+import javax.net.ssl.SSLContext;
+import java.nio.file.Path;
+import java.util.concurrent.TimeUnit;
+import java.util.function.LongSupplier;
 
-	// This logger is used to write text to the console and the log file.
-	// It is considered best practice to use your mod id as the logger's name.
-	// That way, it's clear which mod wrote info, warnings, and errors.
-	public static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
+public class StatsExplorer implements ModInitializer
+{
+    public static final String MOD_ID = "stats-explorer";
+    public static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
 
-	@Override
-	public void onInitialize() {
-		// This code runs as soon as Minecraft is in a mod-load-ready state.
-		// However, some things (like resources) may still be uninitialized.
-		// Proceed with mild caution.
+    private static final long SESSION_LIFETIME_MS = TimeUnit.DAYS.toMillis(90);
+    private static final int LOGIN_FREE_ATTEMPTS = 3;
+    private static final long LOGIN_BASE_LOCK_MS = TimeUnit.SECONDS.toMillis(10);
+    private static final long LOGIN_MAX_LOCK_MS = TimeUnit.HOURS.toMillis(1);
 
-		LOGGER.info("Hello Fabric world!");
-	}
+    private static volatile ExplorerRuntime runtime;
 
-	public static Identifier id(String path) {
-		return Identifier.fromNamespaceAndPath(MOD_ID, path);
-	}
+    @Override
+    public void onInitialize()
+    {
+        CommandRegistrationCallback.EVENT.register((dispatcher, buildContext, selection) ->
+                MseCommand.register(dispatcher, () -> runtime));
+        ServerLifecycleEvents.SERVER_STARTED.register(StatsExplorer::start);
+        ServerLifecycleEvents.SERVER_STOPPING.register(server -> stop());
+    }
+
+    private static void start(MinecraftServer server)
+    {
+        try
+        {
+            Path configDirectory = FabricLoader.getInstance().getConfigDir().resolve(MOD_ID);
+            Path cacheDirectory = configDirectory.resolve("cache");
+            ModConfig config = ModConfig.load(configDirectory);
+            LongSupplier clock = System::currentTimeMillis;
+
+            PasswordStore passwords = new PasswordStore(configDirectory.resolve("auth.properties"));
+            boolean passwordReadable = true;
+            try
+            {
+                passwords.load();
+            }
+            catch(IllegalStateException e)
+            {
+                passwordReadable = false; // never fall back to a public page because the password file is broken
+                LOGGER.error("{} The web page will not start.", e.getMessage());
+            }
+
+            SessionStore sessions = new SessionStore(cacheDirectory.resolve("sessions.json"), SESSION_LIFETIME_MS, clock);
+            sessions.load();
+            AuthService auth = new AuthService(passwords, sessions,
+                    new LoginRateLimiter(LOGIN_FREE_ATTEMPTS, LOGIN_BASE_LOCK_MS, LOGIN_MAX_LOCK_MS),
+                    clock, PasswordHasher.DEFAULT_ITERATIONS);
+
+            ProfileService profiles = new ProfileService(cacheDirectory.resolve("profiles.json"),
+                    uuid -> server.services().nameToIdCache().get(uuid).map(NameAndId::name),
+                    new HttpNicknameService(),
+                    TimeUnit.DAYS.toMillis(config.profileRecheckDays()), config.apiDelayMs(), clock,
+                    config.offlineUuidsAreBots(server.usesAuthentication()));
+            profiles.load();
+            profiles.start();
+
+            StatsRepository stats = new StatsRepository(server.getWorldPath(LevelResource.PLAYER_STATS_DIR),
+                    new MinecraftLiveStats(server), new StatsFileService(), new PlayerStatsParser(),
+                    TimeUnit.SECONDS.toMillis(config.refreshIntervalSeconds()), clock, profiles::track);
+            stats.refreshNow(); // first load, in the background
+
+            WebServer webServer = passwordReadable ? startWebServer(config, configDirectory, stats, profiles, auth) : null;
+            runtime = new ExplorerRuntime(config, stats, profiles, auth, webServer);
+
+            if(webServer != null && passwords.isSet() && !runtime.webServerIsSecure())
+            {
+                LOGGER.warn("A password is set but HTTPS is off: the password and session cookie are sent unencrypted. "
+                        + "Set https.enabled=true in {} or use an HTTPS reverse proxy.", configDirectory.resolve(ModConfig.FILE_NAME));
+            }
+        }
+        catch(Exception e)
+        {
+            LOGGER.error("Stats Explorer failed to start", e);
+        }
+    }
+
+    /** Called on the server thread by {@link com.wt.mse.mixin.PlayerListMixin} whenever a player or bot joins. */
+    public static void onPlayerJoined(ServerPlayer player)
+    {
+        ExplorerRuntime current = runtime;
+        if(current == null)
+        {
+            return;
+        }
+        try
+        {
+            String name = player.nameAndId().name();
+            switch(BotDetector.classify(player))
+            {
+                case PLAYER -> current.profiles().recordJoin(player.getUUID(), name, false);
+                case BOT -> current.profiles().recordJoin(player.getUUID(), name, true);
+                case SHADOW -> current.profiles().recordName(player.getUUID(), name);
+            }
+        }
+        catch(RuntimeException e)
+        {
+            LOGGER.warn("Could not record the join of {}", player.getUUID(), e); // never break joining
+        }
+    }
+
+    private static WebServer startWebServer(ModConfig config, Path configDirectory, StatsRepository stats,
+                                            ProfileService profiles, AuthService auth)
+    {
+        try
+        {
+            SSLContext ssl = config.httpsEnabled() ? createSslContext(config, configDirectory) : null;
+            WebServer webServer = new WebServer(config, ssl, stats, profiles, auth,
+                    new StatPresentationService(new StatFormattingService()), SESSION_LIFETIME_MS / 1000);
+            webServer.start();
+            return webServer;
+        }
+        catch(Exception e)
+        {
+            // With HTTPS enabled but broken, the page stays off rather than falling back to plain HTTP.
+            LOGGER.error("Could not start the Stats Explorer web server on port {}: {}", config.port(), e.toString());
+            return null;
+        }
+    }
+
+    private static SSLContext createSslContext(ModConfig config, Path configDirectory) throws Exception
+    {
+        boolean hasCertificate = !config.httpsCertificate().isEmpty();
+        boolean hasKey = !config.httpsPrivateKey().isEmpty();
+        if(!hasCertificate && !hasKey)
+        {
+            return TlsContextFactory.selfSigned(configDirectory.resolve("https"));
+        }
+        if(hasCertificate != hasKey)
+        {
+            throw new IllegalArgumentException("Set both https.certificate and https.private-key, or neither for a self-signed certificate");
+        }
+
+        Path serverDirectory = FabricLoader.getInstance().getGameDir();
+        return TlsContextFactory.fromPem(serverDirectory.resolve(config.httpsCertificate()),
+                serverDirectory.resolve(config.httpsPrivateKey()));
+    }
+
+    private static void stop()
+    {
+        ExplorerRuntime current = runtime;
+        runtime = null;
+        if(current != null)
+        {
+            current.stop();
+        }
+    }
 }

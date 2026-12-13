@@ -1,0 +1,220 @@
+package com.wt.mse.command;
+
+import com.mojang.brigadier.CommandDispatcher;
+import com.mojang.brigadier.arguments.StringArgumentType;
+import com.mojang.brigadier.suggestion.Suggestions;
+import com.mojang.brigadier.suggestion.SuggestionsBuilder;
+import com.wt.mse.ExplorerRuntime;
+import com.wt.mse.model.Player;
+import com.wt.mse.profile.PlayerKind;
+import com.wt.mse.stats.StatsRepository;
+import net.minecraft.ChatFormatting;
+import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.commands.Commands;
+import net.minecraft.commands.SharedSuggestionProvider;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.MinecraftServer;
+
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.Supplier;
+
+/**
+ * {@code /mse setpassword [password]}, {@code /mse reloadcache}, {@code /mse markbot <player>},
+ * {@code /mse markplayer <player>} and {@code /mse bots}. Owner-level permission (op level 4, or the server console).
+ */
+public final class MseCommand
+{
+    private MseCommand()
+    {
+    }
+
+    public static void register(CommandDispatcher<CommandSourceStack> dispatcher, Supplier<ExplorerRuntime> runtime)
+    {
+        dispatcher.register(Commands.literal("mse")
+                .requires(Commands.hasPermission(Commands.LEVEL_OWNERS))
+                .then(Commands.literal("setpassword")
+                        .executes(context -> setPassword(context.getSource(), runtime.get(), ""))
+                        .then(Commands.argument("password", StringArgumentType.greedyString())
+                                .executes(context -> setPassword(context.getSource(), runtime.get(),
+                                        StringArgumentType.getString(context, "password")))))
+                .then(Commands.literal("reloadcache")
+                        .executes(context -> reloadCache(context.getSource(), runtime.get())))
+                .then(Commands.literal("markbot")
+                        .then(Commands.argument("player", StringArgumentType.word())
+                                .suggests((context, builder) -> suggestPlayers(runtime.get(), builder))
+                                .executes(context -> mark(context.getSource(), runtime.get(),
+                                        StringArgumentType.getString(context, "player"), true))))
+                .then(Commands.literal("markplayer")
+                        .then(Commands.argument("player", StringArgumentType.word())
+                                .suggests((context, builder) -> suggestPlayers(runtime.get(), builder))
+                                .executes(context -> mark(context.getSource(), runtime.get(),
+                                        StringArgumentType.getString(context, "player"), false))))
+                .then(Commands.literal("bots")
+                        .executes(context -> listBots(context.getSource(), runtime.get()))));
+    }
+
+    /** Every player who has stats, by name (or UUID while the name is not known). */
+    private static CompletableFuture<Suggestions> suggestPlayers(ExplorerRuntime runtime, SuggestionsBuilder builder)
+    {
+        StatsRepository.Snapshot snapshot = runtime == null ? null : runtime.stats().current();
+        if(snapshot != null)
+        {
+            List<String> names = snapshot.players().stream().map(player ->
+            {
+                String name = runtime.profiles().getName(player.getUUID());
+                return name != null ? name : player.getUUID().toString();
+            }).toList();
+            return SharedSuggestionProvider.suggest(names, builder);
+        }
+        return builder.buildFuture();
+    }
+
+    private static int mark(CommandSourceStack source, ExplorerRuntime runtime, String target, boolean bot)
+    {
+        StatsRepository.Snapshot snapshot = runtime == null ? null : runtime.stats().current();
+        if(snapshot == null)
+        {
+            source.sendFailure(Component.literal(runtime == null ? "Stats Explorer is not running."
+                    : "Player stats are still loading, try again in a moment."));
+            return 0;
+        }
+
+        List<UUID> withStats = snapshot.players().stream().map(Player::getUUID).toList();
+        List<UUID> matches;
+        try
+        {
+            UUID uuid = UUID.fromString(target);
+            matches = withStats.contains(uuid) ? List.of(uuid) : List.of();
+        }
+        catch(IllegalArgumentException notAUuid)
+        {
+            matches = runtime.profiles().findByName(target, withStats);
+        }
+
+        if(matches.isEmpty())
+        {
+            source.sendFailure(Component.literal("No player with stats is called " + target + "."));
+            return 0;
+        }
+        if(matches.size() > 1)
+        {
+            source.sendFailure(Component.literal("Several players are called " + target + ", use one of their UUIDs: "
+                    + String.join(", ", matches.stream().map(UUID::toString).toList())));
+            return 0;
+        }
+
+        UUID uuid = matches.getFirst();
+        String name = runtime.profiles().getName(uuid) != null ? runtime.profiles().getName(uuid) : uuid.toString();
+        if(bot)
+        {
+            runtime.profiles().markBot(uuid);
+            source.sendSuccess(() -> Component.literal(name + " is now a bot. If they join as a real player, "
+                    + "they become a player again."), false);
+        }
+        else
+        {
+            runtime.profiles().markPlayer(uuid);
+            source.sendSuccess(() -> Component.literal(name + " is now a real player."), false);
+        }
+        return 1;
+    }
+
+    private static int listBots(CommandSourceStack source, ExplorerRuntime runtime)
+    {
+        StatsRepository.Snapshot snapshot = runtime == null ? null : runtime.stats().current();
+        if(snapshot == null)
+        {
+            source.sendFailure(Component.literal(runtime == null ? "Stats Explorer is not running."
+                    : "Player stats are still loading, try again in a moment."));
+            return 0;
+        }
+
+        List<String> bots = snapshot.players().stream()
+                .map(Player::getUUID)
+                .filter(uuid -> runtime.profiles().kind(uuid) == PlayerKind.BOT)
+                .map(uuid -> runtime.profiles().getName(uuid) != null ? runtime.profiles().getName(uuid) : uuid.toString())
+                .sorted(String.CASE_INSENSITIVE_ORDER)
+                .toList();
+        source.sendSuccess(() -> Component.literal(bots.isEmpty() ? "No bots."
+                : bots.size() + " bots: " + String.join(", ", bots)), false);
+        return bots.size();
+    }
+
+    private static int setPassword(CommandSourceStack source, ExplorerRuntime runtime, String password)
+    {
+        if(runtime == null)
+        {
+            source.sendFailure(Component.literal("Stats Explorer is not running."));
+            return 0;
+        }
+
+        MinecraftServer server = source.getServer();
+        boolean clearing = password.isEmpty();
+
+        // Hashing takes about half a second, so it runs off the server thread; the reply comes back on it.
+        CompletableFuture.runAsync(() ->
+        {
+            try
+            {
+                runtime.auth().setPassword(password);
+            }
+            catch(Exception e)
+            {
+                throw new RuntimeException(e);
+            }
+        }).whenComplete((ignored, error) -> server.execute(() ->
+        {
+            if(error != null)
+            {
+                Throwable cause = error;
+                while(cause.getCause() != null)
+                {
+                    cause = cause.getCause();
+                }
+                source.sendFailure(Component.literal("Could not save the password: " + cause.getMessage()));
+                return;
+            }
+
+            // false = not broadcast to other operators or the log
+            if(clearing)
+            {
+                source.sendSuccess(() -> Component.literal("Stats Explorer password removed. The stats page is now public."), false);
+                return;
+            }
+
+            source.sendSuccess(() -> Component.literal("Stats Explorer password set. Everyone logged in to the page was logged out."), false);
+            if(!runtime.webServerIsSecure())
+            {
+                source.sendSuccess(() -> Component.literal("Warning: HTTPS is off, so the password is sent to the page unencrypted. "
+                        + "Set https.enabled=true in config/stats-explorer/stats-explorer.properties, "
+                        + "or put the page behind an HTTPS reverse proxy.").withStyle(ChatFormatting.YELLOW), false);
+            }
+        }));
+        return 1;
+    }
+
+    private static int reloadCache(CommandSourceStack source, ExplorerRuntime runtime)
+    {
+        if(runtime == null)
+        {
+            source.sendFailure(Component.literal("Stats Explorer is not running."));
+            return 0;
+        }
+
+        var snapshot = runtime.stats().current();
+        if(snapshot == null)
+        {
+            source.sendFailure(Component.literal("Player stats are still loading, try again in a moment."));
+            return 0;
+        }
+
+        List<UUID> players = snapshot.players().stream().map(Player::getUUID).toList();
+        int queued = runtime.profiles().forceRefresh(players);
+        long minutes = Math.max(1, Math.round(runtime.profiles().pendingLookups() * runtime.config().apiDelayMs() / 60_000.0));
+        source.sendSuccess(() -> Component.literal("Looking up " + queued + " player names from the Mojang API, one at a time "
+                + "(about " + minutes + " min). Offline-mode UUIDs, which most bots have, are skipped."), false);
+        return queued;
+    }
+}

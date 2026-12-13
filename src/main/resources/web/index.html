@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="no-referrer">
+    <title>Statistics Explorer</title>
+    <link rel="icon" href="favicon.png">
+    <link rel="stylesheet" href="style.css">
+    <script src="app.js" defer></script>
+</head>
+<body>
+<header class="topbar">
+    <h1>Statistics Explorer</h1>
+    <div class="topbar-right" id="app-controls" hidden>
+        <span class="status" id="status"></span>
+        <label class="live-toggle" title="Include bots (e.g. Carpet fake players) in the tables, records and totals">
+            <input type="checkbox" id="bots-toggle" checked> Bots
+        </label>
+        <label class="live-toggle" title="Reload the data automatically while this page is open">
+            <input type="checkbox" id="live-toggle" checked> Live
+        </label>
+        <button type="button" id="refresh-button">Refresh</button>
+        <button type="button" id="logout-button" class="secondary" hidden>Log out</button>
+    </div>
+</header>
+
+<main>
+    <section id="login-view" class="login" hidden>
+        <form id="login-form" class="login-card">
+            <h2>Log in</h2>
+            <p>This server's statistics are password protected.</p>
+            <label for="password">Password</label>
+            <input type="password" id="password" name="password" autocomplete="current-password" required autofocus>
+            <button type="submit" id="login-button">Log in</button>
+            <p class="error" id="login-error" role="alert"></p>
+            <p class="warning" id="insecure-warning" hidden>
+                This connection is not encrypted, so the password can be read by others on the network.
+            </p>
+        </form>
+    </section>
+
+    <section id="app-view" hidden>
+        <nav class="tabs" id="tabs" aria-label="Statistic categories"></nav>
+        <div id="content"></div>
+    </section>
+
+    <p class="message" id="message" hidden></p>
+</main>
+</body>
+</html>
