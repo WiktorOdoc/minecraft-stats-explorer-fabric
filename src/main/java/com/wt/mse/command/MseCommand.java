@@ -11,9 +11,9 @@ import com.wt.mse.stats.StatsRepository;
 import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
-import net.minecraft.commands.SharedSuggestionProvider;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.permissions.Permissions;
 
 import java.util.List;
 import java.util.UUID;
@@ -33,7 +33,8 @@ public final class MseCommand
     public static void register(CommandDispatcher<CommandSourceStack> dispatcher, Supplier<ExplorerRuntime> runtime)
     {
         dispatcher.register(Commands.literal("mse")
-                .requires(Commands.hasPermission(Commands.LEVEL_OWNERS))
+                // Checked on the permission set directly: Commands.LEVEL_OWNERS no longer exists in 26.4.
+                .requires(source -> source.permissions().hasPermission(Permissions.COMMANDS_OWNER))
                 .then(Commands.literal("setpassword")
                         .executes(context -> setPassword(context.getSource(), runtime.get(), ""))
                         .then(Commands.argument("password", StringArgumentType.greedyString())
@@ -61,12 +62,17 @@ public final class MseCommand
         StatsRepository.Snapshot snapshot = runtime == null ? null : runtime.stats().current();
         if(snapshot != null)
         {
-            List<String> names = snapshot.players().stream().map(player ->
+            // Plain Brigadier rather than SharedSuggestionProvider.suggest, which 26.4 removed.
+            String typed = builder.getRemainingLowerCase();
+            for(Player player : snapshot.players())
             {
                 String name = runtime.profiles().getName(player.getUUID());
-                return name != null ? name : player.getUUID().toString();
-            }).toList();
-            return SharedSuggestionProvider.suggest(names, builder);
+                String suggestion = name != null ? name : player.getUUID().toString();
+                if(suggestion.toLowerCase().startsWith(typed))
+                {
+                    builder.suggest(suggestion);
+                }
+            }
         }
         return builder.buildFuture();
     }
@@ -185,11 +191,11 @@ public final class MseCommand
             }
 
             source.sendSuccess(() -> Component.literal("Stats Explorer password set. Everyone logged in to the page was logged out."), false);
-            if(!runtime.webServerIsSecure())
+            if(runtime.shouldWarnInsecure())
             {
                 source.sendSuccess(() -> Component.literal("Warning: HTTPS is off, so the password is sent to the page unencrypted. "
                         + "Set https.enabled=true in config/stats-explorer/stats-explorer.properties, "
-                        + "or put the page behind an HTTPS reverse proxy.").withStyle(ChatFormatting.YELLOW), false);
+                        + "or put the page behind an HTTPS reverse proxy. (web.http-warnings=false hides this.)").withStyle(ChatFormatting.YELLOW), false);
             }
         }));
         return 1;
@@ -213,7 +219,7 @@ public final class MseCommand
         List<UUID> players = snapshot.players().stream().map(Player::getUUID).toList();
         int queued = runtime.profiles().forceRefresh(players);
         long minutes = Math.max(1, Math.round(runtime.profiles().pendingLookups() * runtime.config().apiDelayMs() / 60_000.0));
-        source.sendSuccess(() -> Component.literal("Looking up " + queued + " player names from the Mojang API, one at a time "
+        source.sendSuccess(() -> Component.literal("Looking up " + queued + " player names and skins from the Mojang API, one at a time "
                 + "(about " + minutes + " min). Offline-mode UUIDs, which most bots have, are skipped."), false);
         return queued;
     }

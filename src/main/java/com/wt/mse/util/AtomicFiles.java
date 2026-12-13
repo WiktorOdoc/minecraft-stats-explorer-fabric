@@ -23,10 +23,21 @@ public final class AtomicFiles
      */
     public static void writeString(Path target, String content, boolean ownerOnly) throws IOException
     {
+        write(target, content.getBytes(StandardCharsets.UTF_8), ownerOnly);
+    }
+
+    /** Like {@link #writeString}, for binary content readable by others. */
+    public static void writeBytes(Path target, byte[] content) throws IOException
+    {
+        write(target, content, false);
+    }
+
+    private static void write(Path target, byte[] content, boolean ownerOnly) throws IOException
+    {
         Path parent = target.toAbsolutePath().getParent();
         Files.createDirectories(parent);
         Path temp = parent.resolve(target.getFileName() + ".tmp");
-        Files.writeString(temp, content, StandardCharsets.UTF_8);
+        Files.write(temp, content);
 
         if(ownerOnly && Files.getFileAttributeView(temp, PosixFileAttributeView.class) != null)
         {

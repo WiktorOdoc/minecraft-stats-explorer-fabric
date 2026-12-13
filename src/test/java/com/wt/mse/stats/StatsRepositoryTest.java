@@ -1,6 +1,5 @@
 package com.wt.mse.stats;
 
-import com.google.gson.JsonParser;
 import com.wt.mse.model.Player;
 import com.wt.mse.services.PlayerStatsParser;
 import com.wt.mse.services.StatsFileService;
@@ -40,7 +39,7 @@ class StatsRepositoryTest {
     private StatsRepository repository;
 
     private StatsRepository createRepository() {
-        LiveStatsSource source = () -> {
+        LiveStatsSource source = background -> {
             captures.incrementAndGet();
             return failCapture ? CompletableFuture.failedFuture(new IllegalStateException("server stopped"))
                     : CompletableFuture.completedFuture(live);
@@ -48,6 +47,12 @@ class StatsRepositoryTest {
         repository = new StatsRepository(statsDir, source, new StatsFileService(), new PlayerStatsParser(),
                 10_000, clock::get, (players, names) -> refreshed.add(players));
         return repository;
+    }
+
+    private static Player livePlayer(UUID uuid, int jumps) {
+        Player player = new Player(uuid);
+        player.put("custom", "minecraft:jump", jumps);
+        return player;
     }
 
     @AfterEach
@@ -72,8 +77,8 @@ class StatsRepositoryTest {
         writeStats(ONLINE, 1, 1000); // stale file of a player who is online
         Files.writeString(statsDir.resolve("not-a-uuid.json"), "{}");
         live = new LiveStatsSource.Capture(
-                Map.of(ONLINE, JsonParser.parseString("{\"stats\":{\"minecraft:custom\":{\"minecraft:jump\":99}}}")),
-                Map.of(ONLINE, "Steve"));
+                Map.of(ONLINE, livePlayer(ONLINE, 99)),
+                Map.of(ONLINE, new com.wt.mse.profile.OnlineProfile("Steve", null)));
 
         StatsRepository.Snapshot snapshot = createRepository().refreshNow().get(5, TimeUnit.SECONDS);
 
@@ -104,7 +109,7 @@ class StatsRepositoryTest {
         writeStats(OFFLINE, 5, 1000);
         writeStats(ONLINE, 1, 1000);
         live = new LiveStatsSource.Capture(
-                Map.of(ONLINE, JsonParser.parseString("{\"minecraft:custom\":{\"minecraft:jump\":50}}")), Map.of());
+                Map.of(ONLINE, livePlayer(ONLINE, 50)), Map.of());
         StatsRepository repo = createRepository();
         repo.refreshNow().get(5, TimeUnit.SECONDS);
 

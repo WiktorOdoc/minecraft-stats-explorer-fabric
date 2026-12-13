@@ -10,7 +10,15 @@ class HttpNicknameServiceTest {
     void readsNameFromSessionServerResponse() {
         NicknameService.Result result = HttpNicknameService.parseName(
                 "{\"id\":\"11111111111141118111111111111111\",\"name\":\"Alex\",\"properties\":[]}");
-        assertEquals(new NicknameService.Found("Alex"), result);
+        assertEquals(new NicknameService.Found("Alex", null), result); // no textures property
+    }
+
+    @Test
+    void readsSkinFromTheTexturesProperty() {
+        String textures = ProfileServiceTest.textures("0123456789abcdef0123456789abcdef", true);
+        NicknameService.Result result = HttpNicknameService.parseName("{\"id\":\"11111111111141118111111111111111\","
+                + "\"name\":\"Alex\",\"properties\":[{\"name\":\"textures\",\"value\":\"" + textures + "\"}]}");
+        assertEquals(new NicknameService.Found("Alex", new SkinTextures.Skin("0123456789abcdef0123456789abcdef", true)), result);
     }
 
     @Test

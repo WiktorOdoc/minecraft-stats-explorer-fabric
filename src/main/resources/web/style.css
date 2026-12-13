@@ -129,8 +129,8 @@ main { padding: 0 24px 32px; max-width: 1400px; margin: 0 auto; }
     overflow-x: auto;
 }
 
-table { width: 100%; border-collapse: collapse; }
-th, td { padding: 8px 14px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+table { width: 100%; border-collapse: collapse; font-size: 16px; }
+th, td { padding: 10px 18px; border-bottom: 1px solid var(--border); white-space: nowrap; }
 tbody tr:last-child td { border-bottom: none; }
 tbody tr:hover { background: var(--row-hover); }
 th {
@@ -146,11 +146,28 @@ th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; }
 th.sorted-asc::after { content: " \25B2"; font-size: 10px; }
 th.sorted-desc::after { content: " \25BC"; font-size: 10px; }
 
+.player { display: inline-flex; align-items: center; gap: 10px; vertical-align: middle; }
+.head {
+    flex: none;
+    width: 24px;
+    height: 24px;
+    border-radius: 3px;
+    image-rendering: pixelated;
+}
+.head-none { background: var(--border); }
+.head-bot {
+    fill: none;
+    stroke: var(--text);
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+.head-bot .filled { fill: var(--text); stroke: none; }
+
 .unknown { color: var(--muted); font-style: italic; }
 .bot-name { color: var(--muted); }
 .tag {
     display: inline-block;
-    margin-left: 6px;
     padding: 0 6px;
     border: 1px solid var(--border);
     border-radius: 9px;

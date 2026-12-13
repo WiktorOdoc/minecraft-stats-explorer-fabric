@@ -1,6 +1,6 @@
 # Stats Explorer (Fabric mod)
 
-A server-side Fabric mod for Minecraft 26.3 that shows the statistics of every player who ever joined the server on
+A server-side Fabric mod for Minecraft 26.1 and newer that shows the statistics of every player who ever joined the server on
 a web page, served on its own port (like dynmap). It is the web version of the desktop Minecraft Statistics Explorer.
 
 - One tab per statistic category (custom, mined, broken, dropped, used, crafted, picked_up, killed, killed_by), each
@@ -10,6 +10,9 @@ a web page, served on its own port (like dynmap). It is the web version of the d
   someone has the page open.
 - Player names come from the server itself (online players, then `usercache.json`), then from the mod's own cache,
   and only then from the Mojang API, at most one request per second.
+- Each player's head (face and hat layer of their skin) is shown left of their name. Skins come from online players'
+  profiles, then the mod's cache, then the Mojang API (the same request as the name). Bots without a Mojang account
+  show a bot icon.
 - Bots (Carpet fake players) are recognised, shown grayed out with a "bot" tag, and can be hidden. With bots hidden,
   records and totals count real players only. Bots from before the mod was installed can be marked by hand.
 - Optional password, with HTTPS.
@@ -18,7 +21,7 @@ Clients do not need the mod. It also runs in singleplayer.
 
 ## Requirements
 
-- Minecraft 26.3 server with Fabric Loader 0.20.1+ and Fabric API
+- Minecraft 26.1 or newer (tested on 26.3; built against 26.1, 26.3 and 26.4) with Fabric Loader 0.20.1+ and Fabric API. Newer versions are not blocked, so the mod keeps loading after game updates.
 - Java 25
 
 ## Usage
@@ -34,7 +37,7 @@ Need operator level 4, or the server console.
 |---|---|
 | `/mse setpassword <password>` | Sets the page password. Everyone logged in is logged out. |
 | `/mse setpassword` | Removes the password: the page becomes public. |
-| `/mse reloadcache` | Looks up every player's name from the Mojang API again, one per second (offline-mode UUIDs are skipped). |
+| `/mse reloadcache` | Looks up every player's name and skin from the Mojang API again, one per second (offline-mode UUIDs are skipped). |
 | `/mse markbot <player>` | Marks a player (name or UUID) as a bot. If they ever join as a real player, they become a player again. |
 | `/mse markplayer <player>` | Marks a player as a real player, e.g. one wrongly counted as a bot. |
 | `/mse bots` | Lists everyone currently counted as a bot. |
@@ -47,9 +50,21 @@ Everything lives in `<server>/config/stats-explorer/`:
 |---|---|
 | `stats-explorer.properties` | Settings (port, HTTPS, refresh interval, ...). Created with comments on first start; changes need a restart. |
 | `auth.properties` | Password hash (PBKDF2-HMAC-SHA256, 600 000 iterations, random salt). Written by `/mse setpassword`. |
-| `cache/profiles.json` | Cached player names and when each was last confirmed. |
+| `cache/profiles.json` | Cached player names and skins (texture hashes), and when each was last confirmed. |
+| `cache/skins/` | Downloaded skin images, named by texture hash. Never downloaded twice; safe to delete. |
 | `cache/sessions.json` | Login sessions (only SHA-256 hashes of the tokens). They expire after 90 days. |
 | `https/` | Self-signed certificate, if HTTPS is on without a certificate of your own. |
+
+## Skins
+
+A skin is looked up the same way as a name, minus `usercache.json`, which has no skins: an online player's profile
+carries their current skin; otherwise the mod's cache is used, and a skin not confirmed for `profiles.recheck-days` is
+looked up from the Mojang API again. The skin image itself is downloaded once from `textures.minecraft.net` and kept in
+`cache/skins/`.
+
+Every Mojang account has a skin in its profile, including players who picked Steve, Alex or another default skin in
+the launcher, so those show like any other skin. Bots without a Mojang account show a bot icon. A gray square means
+the skin is not known or not downloaded yet (also for real players with offline-mode UUIDs, who have no skin data).
 
 ## Bots
 
@@ -82,6 +97,8 @@ Details:
   self-signed certificate, which makes browsers show a warning the first time. A renewed certificate is picked up on
   the next restart.
 - Behind a reverse proxy that handles HTTPS, set `web.bind-address=127.0.0.1` and `web.trust-proxy=true`.
+- If you knowingly use plain HTTP with a password, `web.http-warnings=false` hides the warnings about it (server log,
+  `/mse setpassword`, login page).
 
 ## Building
 
@@ -96,7 +113,7 @@ Runs the unit tests and puts the mod jar in `build/libs/`. To try it in a develo
 
 - `com.wt.mse.services`: parsing and presentation logic carried over from the desktop app
 - `com.wt.mse.stats`: live stats snapshots (files on disk plus online players' in-memory stats)
-- `com.wt.mse.profile`: player name resolution and cache
+- `com.wt.mse.profile`: player names and skins, their cache, and skin downloads
 - `com.wt.mse.auth`: password, sessions, login lockout
 - `com.wt.mse.web`: the HTTP(S) server and JSON API; the page itself is in `src/main/resources/web/`
 - `com.wt.mse.mixin`: exposes the game's `ServerStatsCounter.toJson()`

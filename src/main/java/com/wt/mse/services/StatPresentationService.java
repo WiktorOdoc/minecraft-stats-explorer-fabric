@@ -18,16 +18,19 @@ import java.util.function.Function;
  */
 public class StatPresentationService
 {
-    /** What the page shows about a player besides their stats. A null name means it is not known yet. */
-    public record PlayerInfo(String name, PlayerKind kind) {}
+    /**
+     * What the page shows about a player besides their stats. A null name means it is not known yet; a null skin
+     * that their head image is not available (default skin, not known yet, or still downloading).
+     */
+    public record PlayerInfo(String name, PlayerKind kind, String skin) {}
 
-    public record PlayerRef(String uuid, String name, PlayerKind kind) {}
+    public record PlayerRef(String uuid, String name, PlayerKind kind, String skin) {}
 
     /** One row of a category tab: statistic | server record | record holder | server total. */
     public record CategoryRow(String key, String stat, int max, PlayerRef holder, long total) {}
 
     /** One row of a single statistic's table: player | value | formatted value. */
-    public record StatRow(String uuid, String name, PlayerKind kind, int value, String formatted) {}
+    public record StatRow(String uuid, String name, PlayerKind kind, String skin, int value, String formatted) {}
 
     public record StatView(String category, String key, String stat, StatWindowType type,
                            long total, String totalFormatted, List<StatRow> rows) {}
@@ -87,7 +90,7 @@ public class StatPresentationService
             if(recordHolder != null)
             {
                 PlayerInfo holderInfo = info.apply(recordHolder.getUUID());
-                holder = new PlayerRef(recordHolder.getUUID().toString(), holderInfo.name(), holderInfo.kind());
+                holder = new PlayerRef(recordHolder.getUUID().toString(), holderInfo.name(), holderInfo.kind(), holderInfo.skin());
             }
             rows.add(new CategoryRow(statKey, displayName(statKey), max, holder, total));
         }
@@ -107,7 +110,8 @@ public class StatPresentationService
             int value = player.getCategory(category).getOrDefault(key, 0);
             total += value;
             PlayerInfo playerInfo = info.apply(player.getUUID());
-            rows.add(new StatRow(player.getUUID().toString(), playerInfo.name(), playerInfo.kind(), value, format(type, value)));
+            rows.add(new StatRow(player.getUUID().toString(), playerInfo.name(), playerInfo.kind(), playerInfo.skin(),
+                    value, format(type, value)));
         }
 
         return new StatView(category, key, displayName(key), type, total, format(type, total), rows);

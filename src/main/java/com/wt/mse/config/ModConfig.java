@@ -12,6 +12,7 @@ public record ModConfig(
         int port,
         String bindAddress,
         boolean trustProxy,
+        boolean httpWarnings,
         boolean httpsEnabled,
         String httpsCertificate,
         String httpsPrivateKey,
@@ -35,6 +36,9 @@ public record ModConfig(
             # then uses the visitor's IP from the X-Forwarded-For header, and the session cookie is marked secure
             # when the proxy reports HTTPS (X-Forwarded-Proto). With direct access, anyone could fake those headers.
             web.trust-proxy=false
+            # Warn that the password is sent unencrypted while a password is set and HTTPS is off: in the server
+            # log, after /mse setpassword, and on the page's login form. Set to false to hide these warnings.
+            web.http-warnings=true
 
             # ---- HTTPS ----
             # Encrypts the connection, so the password and the session cookie cannot be read on the way.
@@ -97,6 +101,7 @@ public record ModConfig(
                 intValue(p, "web.port", 8124, 1, 65535),
                 p.getProperty("web.bind-address", "").strip(),
                 booleanValue(p, "web.trust-proxy", false),
+                booleanValue(p, "web.http-warnings", true),
                 booleanValue(p, "https.enabled", false),
                 p.getProperty("https.certificate", "").strip(),
                 p.getProperty("https.private-key", "").strip(),

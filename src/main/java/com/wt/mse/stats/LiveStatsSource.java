@@ -1,22 +1,25 @@
 package com.wt.mse.stats;
 
-import com.google.gson.JsonElement;
+import com.wt.mse.model.Player;
+import com.wt.mse.profile.OnlineProfile;
 
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
 
 /** Captures the in-memory stats of the players who are online right now. */
 public interface LiveStatsSource
 {
     /**
-     * @param stats       online player UUID to the same JSON the game would write to their stats file
-     * @param onlineNames online player UUID to their current name
+     * @param stats  online player UUID to their current stats
+     * @param online online player UUID to their current name and skin
      */
-    record Capture(Map<UUID, JsonElement> stats, Map<UUID, String> onlineNames)
+    record Capture(Map<UUID, Player> stats, Map<UUID, OnlineProfile> online)
     {
         public static final Capture EMPTY = new Capture(Map.of(), Map.of());
     }
 
-    CompletableFuture<Capture> capture();
+    /** @param background where to do any work that does not have to happen on the server thread */
+    CompletableFuture<Capture> capture(Executor background);
 }

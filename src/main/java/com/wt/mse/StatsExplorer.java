@@ -8,7 +8,9 @@ import com.wt.mse.auth.SessionStore;
 import com.wt.mse.command.MseCommand;
 import com.wt.mse.config.ModConfig;
 import com.wt.mse.profile.HttpNicknameService;
+import com.wt.mse.profile.OnlineProfile;
 import com.wt.mse.profile.ProfileService;
+import com.wt.mse.profile.SkinService;
 import com.wt.mse.services.PlayerStatsParser;
 import com.wt.mse.services.StatFormattingService;
 import com.wt.mse.services.StatPresentationService;
@@ -43,6 +45,7 @@ public class StatsExplorer implements ModInitializer
     private static final int LOGIN_FREE_ATTEMPTS = 3;
     private static final long LOGIN_BASE_LOCK_MS = TimeUnit.SECONDS.toMillis(10);
     private static final long LOGIN_MAX_LOCK_MS = TimeUnit.HOURS.toMillis(1);
+    private static final long SKIN_DOWNLOAD_DELAY_MS = 200;
 
     private static volatile ExplorerRuntime runtime;
 
@@ -88,6 +91,12 @@ public class StatsExplorer implements ModInitializer
                     TimeUnit.DAYS.toMillis(config.profileRecheckDays()), config.apiDelayMs(), clock,
                     config.offlineUuidsAreBots(server.usesAuthentication()));
             profiles.load();
+
+            SkinService skins = new SkinService(cacheDirectory.resolve("skins"), SkinService.mojangDownloader(),
+                    SKIN_DOWNLOAD_DELAY_MS, clock);
+            skins.start();
+            profiles.knownSkins().forEach(skins::request); // heads from the disk cache are ready before anyone asks
+            profiles.setSkinListener(skins::request);
             profiles.start();
 
             StatsRepository stats = new StatsRepository(server.getWorldPath(LevelResource.PLAYER_STATS_DIR),
@@ -95,13 +104,13 @@ public class StatsExplorer implements ModInitializer
                     TimeUnit.SECONDS.toMillis(config.refreshIntervalSeconds()), clock, profiles::track);
             stats.refreshNow(); // first load, in the background
 
-            WebServer webServer = passwordReadable ? startWebServer(config, configDirectory, stats, profiles, auth) : null;
-            runtime = new ExplorerRuntime(config, stats, profiles, auth, webServer);
+            WebServer webServer = passwordReadable ? startWebServer(config, configDirectory, stats, profiles, skins, auth) : null;
+            runtime = new ExplorerRuntime(config, stats, profiles, skins, auth, webServer);
 
-            if(webServer != null && passwords.isSet() && !runtime.webServerIsSecure())
+            if(webServer != null && passwords.isSet() && runtime.shouldWarnInsecure())
             {
                 LOGGER.warn("A password is set but HTTPS is off: the password and session cookie are sent unencrypted. "
-                        + "Set https.enabled=true in {} or use an HTTPS reverse proxy.", configDirectory.resolve(ModConfig.FILE_NAME));
+                        + "Set https.enabled=true in {} or use an HTTPS reverse proxy (or web.http-warnings=false to hide this).", configDirectory.resolve(ModConfig.FILE_NAME));
             }
         }
         catch(Exception e)
@@ -120,12 +129,12 @@ public class StatsExplorer implements ModInitializer
         }
         try
         {
-            String name = player.nameAndId().name();
+            OnlineProfile online = MinecraftLiveStats.onlineProfile(player);
             switch(BotDetector.classify(player))
             {
-                case PLAYER -> current.profiles().recordJoin(player.getUUID(), name, false);
-                case BOT -> current.profiles().recordJoin(player.getUUID(), name, true);
-                case SHADOW -> current.profiles().recordName(player.getUUID(), name);
+                case PLAYER -> current.profiles().recordJoin(player.getUUID(), online, false);
+                case BOT -> current.profiles().recordJoin(player.getUUID(), online, true);
+                case SHADOW -> current.profiles().recordOnline(player.getUUID(), online);
             }
         }
         catch(RuntimeException e)
@@ -135,12 +144,12 @@ public class StatsExplorer implements ModInitializer
     }
 
     private static WebServer startWebServer(ModConfig config, Path configDirectory, StatsRepository stats,
-                                            ProfileService profiles, AuthService auth)
+                                            ProfileService profiles, SkinService skins, AuthService auth)
     {
         try
         {
             SSLContext ssl = config.httpsEnabled() ? createSslContext(config, configDirectory) : null;
-            WebServer webServer = new WebServer(config, ssl, stats, profiles, auth,
+            WebServer webServer = new WebServer(config, ssl, stats, profiles, skins, auth,
                     new StatPresentationService(new StatFormattingService()), SESSION_LIFETIME_MS / 1000);
             webServer.start();
             return webServer;

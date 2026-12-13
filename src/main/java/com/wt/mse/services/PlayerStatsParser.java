@@ -42,7 +42,7 @@ public class PlayerStatsParser
         loadFromJson(player, root);
     }
 
-    /** Used both for files on disk and for the JSON an online player's in-memory stats produce. */
+    /** Reads the JSON of a stats file ({@code <world>/players/stats/<uuid>.json}). */
     public void loadFromJson(Player player, JsonElement json)
     {
         if(json == null || !json.isJsonObject())
@@ -60,12 +60,13 @@ public class PlayerStatsParser
         {
             if(root.get(section.getKey()) instanceof JsonObject sectionJson)
             {
-                populateMap(sectionJson, player.getCategory(section.getValue()));
+                populate(player, section.getValue(), sectionJson);
             }
         }
+        player.trim();
     }
 
-    private void populateMap(JsonObject section, Map<String, Integer> map)
+    private void populate(Player player, String category, JsonObject section)
     {
         for(Map.Entry<String, JsonElement> entry : section.entrySet())
         {
@@ -74,7 +75,7 @@ public class PlayerStatsParser
                 continue;
             }
 
-            map.put(normalizeKey(entry.getKey()), primitive.getAsInt()); //add field to map
+            player.put(category, normalizeKey(entry.getKey()), primitive.getAsInt());
         }
     }
 

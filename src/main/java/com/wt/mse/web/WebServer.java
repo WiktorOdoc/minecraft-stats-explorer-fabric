@@ -16,6 +16,7 @@ import com.wt.mse.config.ModConfig;
 import com.wt.mse.model.Player;
 import com.wt.mse.profile.PlayerKind;
 import com.wt.mse.profile.ProfileService;
+import com.wt.mse.profile.SkinService;
 import com.wt.mse.services.StatPresentationService;
 import com.wt.mse.stats.StatsRepository;
 import org.slf4j.Logger;
@@ -56,6 +57,7 @@ public class WebServer
     private static final int MAX_BODY_BYTES = 4096;
     private static final long SNAPSHOT_WAIT_MS = 5_000;
     private static final int GZIP_MIN_BYTES = 1024;
+    private static final String HEADS_PATH = "/heads/";
     private static final String CONTENT_SECURITY_POLICY = "default-src 'none'; script-src 'self'; style-src 'self'; "
             + "img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 
@@ -66,6 +68,7 @@ public class WebServer
     private final SSLContext sslContext;
     private final StatsRepository stats;
     private final ProfileService profiles;
+    private final SkinService skins;
     private final AuthService auth;
     private final StatPresentationService presentation;
     private final long sessionLifetimeSeconds;
@@ -75,8 +78,9 @@ public class WebServer
     private ExecutorService executor;
 
     public WebServer(ModConfig config, SSLContext sslContext, StatsRepository stats, ProfileService profiles,
-                     AuthService auth, StatPresentationService presentation, long sessionLifetimeSeconds)
+                     SkinService skins, AuthService auth, StatPresentationService presentation, long sessionLifetimeSeconds)
     {
+        this.skins = skins;
         this.config = config;
         this.sslContext = sslContext;
         this.stats = stats;
@@ -192,7 +196,18 @@ public class WebServer
                         handleData(exchange, path);
                     }
                 }
-                default -> sendError(exchange, 404, "Not found");
+                default ->
+                {
+                    if(path.startsWith(HEADS_PATH))
+                    {
+                        if(requireMethod(exchange, method, "GET") && requireSession(exchange))
+                        {
+                            handleHead(exchange, path);
+                        }
+                        return;
+                    }
+                    sendError(exchange, 404, "Not found");
+                }
             }
         }
         catch(Exception e)
@@ -239,6 +254,7 @@ public class WebServer
         body.put("authenticated", auth.isAuthorized(sessionToken(exchange)));
         body.put("refreshSeconds", config.refreshIntervalSeconds());
         body.put("secure", isSecure(exchange));
+        body.put("httpWarnings", config.httpWarnings());
         sendJson(exchange, 200, body);
     }
 
@@ -342,8 +358,8 @@ public class WebServer
                 players.add(player);
             }
         }
-        Function<UUID, StatPresentationService.PlayerInfo> info =
-                uuid -> new StatPresentationService.PlayerInfo(profiles.getName(uuid), profiles.kind(uuid));
+        Function<UUID, StatPresentationService.PlayerInfo> info = uuid -> new StatPresentationService.PlayerInfo(
+                profiles.getName(uuid), profiles.kind(uuid), readySkin(profiles.getSkin(uuid)));
 
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("updated", snapshot.createdAt());
@@ -381,6 +397,26 @@ public class WebServer
         }
 
         sendJson(exchange, 200, body);
+    }
+
+    /** The skin hash if its head image can be served right now, otherwise null (and it starts downloading). */
+    private String readySkin(String hash)
+    {
+        return hash != null && skins.head(hash) != null ? hash : null;
+    }
+
+    /** {@code /heads/<texture hash>.png}: the 8×8 head of a skin. A hash's image never changes. */
+    private void handleHead(HttpExchange exchange, String path) throws IOException
+    {
+        String file = path.substring(HEADS_PATH.length());
+        String hash = file.endsWith(".png") ? file.substring(0, file.length() - 4) : "";
+        byte[] head = skins.head(hash); // null for anything that is not a valid hash
+        if(head == null)
+        {
+            sendError(exchange, 404, "Not found");
+            return;
+        }
+        send(exchange, 200, "image/png", head, "private, max-age=31536000, immutable");
     }
 
     // ---- helpers ----

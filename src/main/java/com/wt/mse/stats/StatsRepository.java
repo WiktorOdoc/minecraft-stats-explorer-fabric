@@ -1,7 +1,7 @@
 package com.wt.mse.stats;
 
-import com.google.gson.JsonElement;
 import com.wt.mse.model.Player;
+import com.wt.mse.profile.OnlineProfile;
 import com.wt.mse.services.PlayerStatsParser;
 import com.wt.mse.services.StatsFileService;
 import com.wt.mse.services.StatsFileService.StatFile;
@@ -45,7 +45,7 @@ public class StatsRepository implements AutoCloseable
     @FunctionalInterface
     public interface RefreshListener
     {
-        void onRefreshed(Collection<UUID> players, Map<UUID, String> onlineNames);
+        void onRefreshed(Collection<UUID> players, Map<UUID, OnlineProfile> online);
     }
 
     private record CachedFile(long size, long lastModified, Player player) {}
@@ -142,7 +142,7 @@ public class StatsRepository implements AutoCloseable
         CompletableFuture<LiveStatsSource.Capture> capture;
         try
         {
-            capture = liveSource.capture();
+            capture = liveSource.capture(executor);
         }
         catch(RuntimeException e)
         {
@@ -219,18 +219,13 @@ public class StatsRepository implements AutoCloseable
             }
         }
 
-        for(Map.Entry<UUID, JsonElement> live : capture.stats().entrySet())
-        {
-            Player player = new Player(live.getKey());
-            parser.loadFromJson(player, live.getValue());
-            players.put(live.getKey(), player);
-        }
+        players.putAll(capture.stats());
 
         diskCache = newCache;
 
         try
         {
-            listener.onRefreshed(List.copyOf(players.keySet()), capture.onlineNames());
+            listener.onRefreshed(List.copyOf(players.keySet()), capture.online());
         }
         catch(RuntimeException e)
         {

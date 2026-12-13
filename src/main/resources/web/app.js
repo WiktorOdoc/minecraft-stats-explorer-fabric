@@ -391,6 +391,7 @@ function displayName(player) {
     return player.name || player.uuid;
 }
 
+/** Head, name and bot tag. The head always comes first and has a fixed size, so names line up. */
 function nameNode(player) {
     const name = player.name
         ? h('span', { text: player.name })
@@ -399,11 +400,52 @@ function nameNode(player) {
             title: player.uuid + ' (name not known yet)',
         });
 
+    const node = h('span', { className: 'player' }, headNode(player), name);
     if (player.kind === 'BOT') {
         name.classList.add('bot-name');
-        return h('span', {}, name, h('span', { className: 'tag', text: 'bot', title: 'Bot (e.g. a Carpet fake player)' }));
+        node.append(h('span', { className: 'tag', text: 'bot', title: 'Bot (e.g. a Carpet fake player)' }));
     }
-    return name;
+    return node;
+}
+
+/** The player's skin's face, a bot icon for bots without a Mojang account, or a gray square while there is no skin. */
+function headNode(player) {
+    if (player.skin) {
+        return h('img', { className: 'head', src: `/heads/${player.skin}.png`, alt: '', width: '24', height: '24' });
+    }
+    if (player.kind === 'BOT' && isOfflineUuid(player.uuid)) return botIcon();
+    return h('span', { className: 'head head-none', title: 'No skin to show yet' });
+}
+
+/** Version 3 UUIDs are offline-mode ones: no Mojang account, so no skin. */
+function isOfflineUuid(uuid) {
+    return uuid.charAt(14) === '3';
+}
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+/** A small outline robot head, drawn in the text colour. */
+function botIcon() {
+    const svg = document.createElementNS(SVG_NS, 'svg');
+    svg.setAttribute('class', 'head head-bot');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('aria-hidden', 'true');
+    const shapes = [
+        ['rect', { x: 4, y: 7.5, width: 16, height: 12, rx: 3 }],         // head
+        ['line', { x1: 12, y1: 4.5, x2: 12, y2: 7.5 }],                   // antenna
+        ['circle', { cx: 12, cy: 3, r: 1.5 }],
+        ['line', { x1: 1.5, y1: 11.5, x2: 1.5, y2: 15.5 }],               // ears
+        ['line', { x1: 22.5, y1: 11.5, x2: 22.5, y2: 15.5 }],
+        ['circle', { cx: 9, cy: 12.5, r: 1.6, class: 'filled' }],         // eyes
+        ['circle', { cx: 15, cy: 12.5, r: 1.6, class: 'filled' }],
+        ['line', { x1: 9.5, y1: 16.5, x2: 14.5, y2: 16.5 }],              // mouth
+    ];
+    for (const [tag, attributes] of shapes) {
+        const shape = document.createElementNS(SVG_NS, tag);
+        for (const [name, value] of Object.entries(attributes)) shape.setAttribute(name, String(value));
+        svg.append(shape);
+    }
+    return svg;
 }
 
 // ---- login ----
@@ -417,7 +459,7 @@ function showLogin(message) {
     el('app-view').hidden = true;
     el('app-controls').hidden = true;
     el('login-view').hidden = false;
-    el('insecure-warning').hidden = Boolean(state.session && state.session.secure);
+    el('insecure-warning').hidden = !state.session || state.session.secure || state.session.httpWarnings === false;
     el('login-error').textContent = message || '';
     el('password').value = '';
     el('password').focus();

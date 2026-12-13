@@ -1,5 +1,6 @@
 package com.wt.mse.profile;
 
+import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
@@ -15,7 +16,7 @@ import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.UUID;
 
-/** Asks Mojang's session server for a player's name. */
+/** Asks Mojang's session server for a player's name and skin. */
 public class HttpNicknameService implements NicknameService
 {
     private static final Logger LOGGER = LoggerFactory.getLogger("stats-explorer");
@@ -86,7 +87,7 @@ public class HttpNicknameService implements NicknameService
             JsonElement root = JsonParser.parseString(responseBody);
             if(root instanceof JsonObject object && object.get("name") instanceof JsonElement name && name.isJsonPrimitive())
             {
-                return new Found(name.getAsString());
+                return new Found(name.getAsString(), parseSkin(object));
             }
             // A 200 response that is not a profile (an error page from a proxy, ...) says nothing about the player.
             return new Failed(false);
@@ -95,5 +96,25 @@ public class HttpNicknameService implements NicknameService
         {
             return new Failed(false);
         }
+    }
+
+    /** The skin from the response's {@code properties: [{"name": "textures", "value": ...}]}, or null. */
+    private static SkinTextures.Skin parseSkin(JsonObject profile)
+    {
+        if(!(profile.get("properties") instanceof JsonArray properties))
+        {
+            return null;
+        }
+        for(JsonElement element : properties)
+        {
+            if(element instanceof JsonObject property
+                    && property.get("name") instanceof JsonElement name && name.isJsonPrimitive()
+                    && "textures".equals(name.getAsString())
+                    && property.get("value") instanceof JsonElement value && value.isJsonPrimitive())
+            {
+                return SkinTextures.parse(value.getAsString()).orElse(null);
+            }
+        }
+        return null;
     }
 }

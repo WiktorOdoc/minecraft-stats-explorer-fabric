@@ -27,6 +27,7 @@ class ModConfigTest {
         assertEquals(7, config.profileRecheckDays());
         assertEquals(1000, config.apiDelayMs());
         assertFalse(config.httpsEnabled());
+        assertTrue(config.httpWarnings());
         assertTrue(config.offlineUuidsAreBots(true));   // auto follows online-mode
         assertFalse(config.offlineUuidsAreBots(false));
     }
@@ -46,9 +47,11 @@ class ModConfigTest {
         properties.setProperty("web.port", "9000");
         properties.setProperty("https.enabled", "true");
         properties.setProperty("web.bind-address", " 127.0.0.1 ");
+        properties.setProperty("web.http-warnings", "false");
 
         ModConfig config = ModConfig.fromProperties(properties);
         assertEquals(9000, config.port());
+        assertFalse(config.httpWarnings());
         assertTrue(config.httpsEnabled());
         assertEquals("127.0.0.1", config.bindAddress());
     }

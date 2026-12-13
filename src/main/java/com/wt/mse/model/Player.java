@@ -1,13 +1,17 @@
 package com.wt.mse.model;
 
-import java.util.HashMap;
+import it.unimi.dsi.fastutil.objects.Object2IntMap;
+import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
+
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 
 /**
  * The statistics of one player. Nicknames are no longer stored here: they are resolved separately (and can change
  * while the server runs) by {@link com.wt.mse.profile.ProfileService}.
+ *
+ * <p>Every player's stats stay in memory, so they are kept compact: primitive int maps (no boxed Integers or map
+ * entry objects), and stat names shared between all players instead of one copy per player (see {@link #put}).
  */
 public class Player
 {
@@ -15,20 +19,17 @@ public class Player
             "custom", "mined", "broken", "dropped", "used", "crafted", "picked_up", "killed", "killed_by");
 
     private final UUID uuid;
+    private final Object2IntOpenHashMap<String>[] categories;
 
-    private final Map<String, Integer> custom = new HashMap<>();
-    private final Map<String, Integer> mined = new HashMap<>();
-    private final Map<String, Integer> broken = new HashMap<>();
-    private final Map<String, Integer> dropped = new HashMap<>();
-    private final Map<String, Integer> used = new HashMap<>();
-    private final Map<String, Integer> crafted = new HashMap<>();
-    private final Map<String, Integer> picked_up = new HashMap<>();
-    private final Map<String, Integer> killed = new HashMap<>();
-    private final Map<String, Integer> killed_by = new HashMap<>();
-
+    @SuppressWarnings("unchecked")
     public Player(UUID uuid)
     {
         this.uuid = uuid;
+        this.categories = new Object2IntOpenHashMap[CATEGORIES.size()];
+        for(int i = 0; i < categories.length; i++)
+        {
+            categories[i] = new Object2IntOpenHashMap<>();
+        }
     }
 
     public UUID getUUID()
@@ -36,25 +37,39 @@ public class Player
         return uuid;
     }
 
-    public Map<String, Integer> getCategory(String category) //returns category from string id
+    /** The stats of one category, by stat name (e.g. "minecraft:jump"). Missing stats are 0. Read-only by convention. */
+    public Object2IntMap<String> getCategory(String category)
     {
-        switch (category) // Determine which map to use based on category
+        return categories[index(category)];
+    }
+
+    /** Sets a stat. The name is interned, so the same name in every player's stats is one shared string. */
+    public void put(String category, String stat, int value)
+    {
+        categories[index(category)].put(stat.intern(), value);
+    }
+
+    /** Shrinks the maps to their contents once loading is done; they are not changed afterwards. */
+    public void trim()
+    {
+        for(Object2IntOpenHashMap<String> map : categories)
         {
-            case "custom" -> {return custom;}
-            case "mined" -> {return mined;}
-            case "broken" -> {return broken;}
-            case "dropped" -> {return dropped;}
-            case "used" -> {return used;}
-            case "crafted" -> {return crafted;}
-            case "picked_up" -> {return picked_up;}
-            case "killed" -> {return killed;}
-            case "killed_by" -> {return killed_by;}
-            default -> throw new IllegalArgumentException("Invalid category: " + category);
+            map.trim();
         }
     }
 
     public static boolean isCategory(String category)
     {
         return CATEGORIES.contains(category);
+    }
+
+    private static int index(String category)
+    {
+        int index = CATEGORIES.indexOf(category);
+        if(index < 0)
+        {
+            throw new IllegalArgumentException("Invalid category: " + category);
+        }
+        return index;
     }
 }
