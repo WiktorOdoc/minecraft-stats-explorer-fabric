@@ -7,7 +7,7 @@
 	"authors": [
 		"WiktorOdoc"
 	],
-	"license": "CC0-1.0",
+	"license": "MIT",
 	"icon": "assets/stats-explorer/icon.png",
 	"environment": "*",
 	"entrypoints": {

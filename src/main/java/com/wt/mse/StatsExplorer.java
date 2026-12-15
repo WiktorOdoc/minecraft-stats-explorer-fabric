@@ -7,14 +7,17 @@ import com.wt.mse.auth.PasswordStore;
 import com.wt.mse.auth.SessionStore;
 import com.wt.mse.command.MseCommand;
 import com.wt.mse.config.ModConfig;
+import com.wt.mse.mixin.CachedUserNameToIdResolverAccessor;
 import com.wt.mse.profile.HttpNicknameService;
 import com.wt.mse.profile.OnlineProfile;
 import com.wt.mse.profile.ProfileService;
 import com.wt.mse.profile.SkinService;
+import com.wt.mse.profile.UserCacheFile;
 import com.wt.mse.services.PlayerStatsParser;
 import com.wt.mse.services.StatFormattingService;
 import com.wt.mse.services.StatPresentationService;
 import com.wt.mse.services.StatsFileService;
+import com.wt.mse.services.StatsUpgrader;
 import com.wt.mse.stats.BotDetector;
 import com.wt.mse.stats.MinecraftLiveStats;
 import com.wt.mse.stats.StatsRepository;
@@ -26,7 +29,6 @@ import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.server.players.NameAndId;
 import net.minecraft.world.level.storage.LevelResource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -86,11 +88,11 @@ public class StatsExplorer implements ModInitializer
                     clock, PasswordHasher.DEFAULT_ITERATIONS);
 
             ProfileService profiles = new ProfileService(cacheDirectory.resolve("profiles.json"),
-                    uuid -> server.services().nameToIdCache().get(uuid).map(NameAndId::name),
                     new HttpNicknameService(),
                     TimeUnit.DAYS.toMillis(config.profileRecheckDays()), config.apiDelayMs(), clock,
                     config.offlineUuidsAreBots(server.usesAuthentication()));
             profiles.load();
+            addUserCacheNames(server, profiles); // after load(): usercache.json never replaces a name the mod knows
 
             SkinService skins = new SkinService(cacheDirectory.resolve("skins"), SkinService.mojangDownloader(),
                     SKIN_DOWNLOAD_DELAY_MS, clock);
@@ -101,7 +103,13 @@ public class StatsExplorer implements ModInitializer
 
             StatsRepository stats = new StatsRepository(server.getWorldPath(LevelResource.PLAYER_STATS_DIR),
                     new MinecraftLiveStats(server), new StatsFileService(), new PlayerStatsParser(),
-                    TimeUnit.SECONDS.toMillis(config.refreshIntervalSeconds()), clock, profiles::track);
+                    new StatsUpgrader(server.getFixerUpper())::upgrade,
+                    TimeUnit.SECONDS.toMillis(config.refreshIntervalSeconds()), clock,
+                    (players, online) ->
+                    {
+                        skins.request(SkinService.CLASSIC_STEVE); // on every refresh, so a failed download is retried
+                        profiles.track(players, online);
+                    });
             stats.refreshNow(); // first load, in the background
 
             WebServer webServer = passwordReadable ? startWebServer(config, configDirectory, stats, profiles, skins, auth) : null;
@@ -116,6 +124,15 @@ public class StatsExplorer implements ModInitializer
         catch(Exception e)
         {
             LOGGER.error("Stats Explorer failed to start", e);
+        }
+    }
+
+    /** Reads usercache.json, once. The game's cache object is never queried, see the accessor for why. */
+    private static void addUserCacheNames(MinecraftServer server, ProfileService profiles)
+    {
+        if(server.services().nameToIdCache() instanceof CachedUserNameToIdResolverAccessor userCache)
+        {
+            profiles.addUnconfirmedNames(UserCacheFile.read(userCache.mse$getFile().toPath()));
         }
     }
 

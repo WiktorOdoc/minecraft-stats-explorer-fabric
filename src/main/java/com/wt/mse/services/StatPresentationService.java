@@ -2,12 +2,15 @@ package com.wt.mse.services;
 
 import com.wt.mse.model.Player;
 import com.wt.mse.profile.PlayerKind;
+import it.unimi.dsi.fastutil.objects.Object2IntMap;
+import it.unimi.dsi.fastutil.objects.Object2IntMaps;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
-import java.util.Set;
-import java.util.TreeSet;
+import java.util.Map;
+import java.util.TreeMap;
 import java.util.UUID;
 import java.util.function.Function;
 
@@ -20,7 +23,7 @@ public class StatPresentationService
 {
     /**
      * What the page shows about a player besides their stats. A null name means it is not known yet; a null skin
-     * that their head image is not available (default skin, not known yet, or still downloading).
+     * that their head image is not available (yet). Players without a skin get the classic Steve's.
      */
     public record PlayerInfo(String name, PlayerKind kind, String skin) {}
 
@@ -34,6 +37,13 @@ public class StatPresentationService
 
     public record StatView(String category, String key, String stat, StatWindowType type,
                            long total, String totalFormatted, List<StatRow> rows) {}
+
+    private static final class Totals
+    {
+        long total;
+        int max;
+        Player recordHolder;
+    }
 
     private final StatFormattingService formattingService;
 
@@ -55,46 +65,37 @@ public class StatPresentationService
         return StatWindowType.PLAIN;
     }
 
-    public Set<String> getServerwideStats(String category, Collection<Player> players)
-    {
-        Set<String> uniqueStats = new TreeSet<>();
-        for(Player player : players)
-        {
-            uniqueStats.addAll(player.getCategory(category).keySet());
-        }
-        return uniqueStats;
-    }
-
     public List<CategoryRow> generateData(String category, Collection<Player> players, Function<UUID, PlayerInfo> info)
     {
-        List<CategoryRow> rows = new ArrayList<>();
-
-        for(String statKey : getServerwideStats(category, players))
+        // One pass over the stats players have. Looking up every stat for every player was over 10 times slower.
+        Map<String, Totals> byStat = new HashMap<>();
+        for(Player player : players)
         {
-            long total = 0L;
-            int max = 0;
-            Player recordHolder = null;
-
-            for(Player player : players)
+            for(Object2IntMap.Entry<String> entry : Object2IntMaps.fastIterable(player.getCategory(category)))
             {
-                int value = player.getCategory(category).getOrDefault(statKey, 0);
-                total += value;
-                if(value > max) //find maximum
+                Totals stat = byStat.computeIfAbsent(entry.getKey(), key -> new Totals());
+                int value = entry.getIntValue();
+                stat.total += value;
+                if(value > stat.max) //find maximum
                 {
-                    max = value;
-                    recordHolder = player;
+                    stat.max = value;
+                    stat.recordHolder = player;
                 }
             }
-
-            PlayerRef holder = null;
-            if(recordHolder != null)
-            {
-                PlayerInfo holderInfo = info.apply(recordHolder.getUUID());
-                holder = new PlayerRef(recordHolder.getUUID().toString(), holderInfo.name(), holderInfo.kind(), holderInfo.skin());
-            }
-            rows.add(new CategoryRow(statKey, displayName(statKey), max, holder, total));
         }
 
+        List<CategoryRow> rows = new ArrayList<>(byStat.size());
+        new TreeMap<>(byStat).forEach((key, stat) ->
+        {
+            PlayerRef holder = null;
+            if(stat.recordHolder != null)
+            {
+                UUID uuid = stat.recordHolder.getUUID();
+                PlayerInfo holderInfo = info.apply(uuid);
+                holder = new PlayerRef(uuid.toString(), holderInfo.name(), holderInfo.kind(), holderInfo.skin());
+            }
+            rows.add(new CategoryRow(key, displayName(key), stat.max, holder, stat.total));
+        });
         return rows;
     }
 
@@ -129,7 +130,8 @@ public class StatPresentationService
 
     private static String displayName(String statKey)
     {
-        return statKey.replaceFirst("^minecraft:", ""); //remove the prefix for clearer display
+        //remove the prefix for clearer display (not with a regex: this runs for every row of every request)
+        return statKey.startsWith("minecraft:") ? statKey.substring("minecraft:".length()) : statKey;
     }
 
     private static String normalizeStatKey(String stat)

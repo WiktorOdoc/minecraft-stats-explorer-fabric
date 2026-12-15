@@ -4,6 +4,7 @@ import com.mojang.authlib.properties.Property;
 import com.wt.mse.mixin.StatsCounterAccessor;
 import com.wt.mse.model.Player;
 import com.wt.mse.profile.OnlineProfile;
+import com.wt.mse.profile.ProfileService;
 import it.unimi.dsi.fastutil.objects.Object2IntMap;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -19,7 +20,6 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
-import java.util.concurrent.RejectedExecutionException;
 
 /**
  * Captures online players' stats with as little work on the server thread as possible: there it only copies each
@@ -43,32 +43,20 @@ public class MinecraftLiveStats implements LiveStatsSource
     @Override
     public CompletableFuture<Capture> capture(Executor background)
     {
-        CompletableFuture<Map<UUID, Copy>> copies = new CompletableFuture<>();
-        try
+        return CompletableFuture.supplyAsync(this::copyOnlinePlayers, server)
+                .thenApplyAsync(MinecraftLiveStats::convert, background);
+    }
+
+    /** Runs on the server thread. */
+    private Map<UUID, Copy> copyOnlinePlayers()
+    {
+        Map<UUID, Copy> result = new HashMap<>();
+        for(ServerPlayer player : server.getPlayerList().getPlayers())
         {
-            server.execute(() ->
-            {
-                try
-                {
-                    Map<UUID, Copy> result = new HashMap<>();
-                    for(ServerPlayer player : server.getPlayerList().getPlayers())
-                    {
-                        Object2IntMap<Stat<?>> stats = ((StatsCounterAccessor) player.getStats()).mse$getStats();
-                        result.put(player.getUUID(), new Copy(new Object2IntOpenHashMap<>(stats), onlineProfile(player)));
-                    }
-                    copies.complete(result);
-                }
-                catch(Throwable t)
-                {
-                    copies.completeExceptionally(t);
-                }
-            });
+            Object2IntMap<Stat<?>> stats = ((StatsCounterAccessor) player.getStats()).mse$getStats();
+            result.put(player.getUUID(), new Copy(new Object2IntOpenHashMap<>(stats), onlineProfile(player)));
         }
-        catch(RejectedExecutionException e)
-        {
-            copies.completeExceptionally(e);
-        }
-        return copies.thenApplyAsync(MinecraftLiveStats::convert, background);
+        return result;
     }
 
     private static Capture convert(Map<UUID, Copy> copies)
@@ -123,6 +111,9 @@ public class MinecraftLiveStats implements LiveStatsSource
             textures = property.value();
             break;
         }
-        return new OnlineProfile(player.nameAndId().name(), textures);
+        // Carpet falls back to the typed name, possibly an old one, when it cannot fetch a real account's profile.
+        boolean nameConfirmed = textures != null || !ProfileService.isMojangUuid(player.getUUID())
+                || BotDetector.classify(player) != BotDetector.Result.BOT;
+        return new OnlineProfile(player.nameAndId().name(), textures, nameConfirmed);
     }
 }

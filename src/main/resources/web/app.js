@@ -224,11 +224,13 @@ async function load() {
         return;
     }
     if (status === 503 && body.loading) {
+        state.data = null; // the table is replaced by the message, so the next answer has to build it again
         el('content').replaceChildren(h('p', { className: 'message', text: 'Loading player statistics…' }));
         state.retryTimer = setTimeout(load, 2000);
         return;
     }
     if (status !== 200) {
+        state.data = null;
         el('content').replaceChildren(h('p', { className: 'message', text: body.error || `Error ${status}` }));
         scheduleRefresh();
         return;
@@ -386,7 +388,7 @@ function formatNumber(value) {
     return numberFormat.format(value);
 }
 
-/** A player's name, or the start of their UUID while the name is not known yet. */
+/** A player's name, or their UUID while the name is not known. */
 function displayName(player) {
     return player.name || player.uuid;
 }
@@ -396,8 +398,8 @@ function nameNode(player) {
     const name = player.name
         ? h('span', { text: player.name })
         : h('span', {
-            className: 'unknown', text: player.uuid.slice(0, 8) + '…',
-            title: player.uuid + ' (name not known yet)',
+            className: 'unknown', text: player.uuid,
+            title: 'Name not known',
         });
 
     const node = h('span', { className: 'player' }, headNode(player), name);
@@ -408,13 +410,13 @@ function nameNode(player) {
     return node;
 }
 
-/** The player's skin's face, a bot icon for bots without a Mojang account, or a gray square while there is no skin. */
+/** The skin's face (the classic Steve's, if there is none), a bot icon for made-up bots, or gray while it loads. */
 function headNode(player) {
     if (player.skin) {
         return h('img', { className: 'head', src: `/heads/${player.skin}.png`, alt: '', width: '24', height: '24' });
     }
     if (player.kind === 'BOT' && isOfflineUuid(player.uuid)) return botIcon();
-    return h('span', { className: 'head head-none', title: 'No skin to show yet' });
+    return h('span', { className: 'head head-none', title: 'Skin not loaded yet' });
 }
 
 /** Version 3 UUIDs are offline-mode ones: no Mojang account, so no skin. */

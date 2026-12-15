@@ -35,12 +35,14 @@ import java.security.SecureRandom;
 import java.security.cert.X509Certificate;
 import java.util.Base64;
 import java.util.Map;
-import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.UnaryOperator;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Starts the real web server on a random port and talks to it over HTTP(S), without Minecraft. */
@@ -57,11 +59,16 @@ class WebServerTest {
     private WebServer webServer;
     private StatsRepository stats;
     private SkinService skins;
+    private final CopyOnWriteArrayList<String> downloads = new CopyOnWriteArrayList<>();
     private AuthService auth;
     private HttpClient client = HttpClient.newHttpClient();
     private String base;
 
     private void start(boolean https) throws Exception {
+        start(https, false);
+    }
+
+    private void start(boolean https, boolean trustProxy) throws Exception {
         Path statsDir = Files.createDirectories(dir.resolve("stats"));
         Files.writeString(statsDir.resolve(ALEX + ".json"),
                 "{\"stats\":{\"minecraft:custom\":{\"minecraft:jump\":10,\"minecraft:walk_one_cm\":123456}}}");
@@ -69,15 +76,17 @@ class WebServerTest {
                 "{\"stats\":{\"minecraft:custom\":{\"minecraft:jump\":30}}}");
 
         ProfileService profiles = new ProfileService(dir.resolve("profiles.json"),
-                uuid -> Optional.ofNullable(ALEX.equals(uuid) ? "Alex" : null),
                 uuid -> new NicknameService.Failed(false), 1000, 1000, System::currentTimeMillis, true);
+        profiles.load();
+        profiles.addUnconfirmedNames(Map.of(ALEX, "Alex"));
         profiles.recordJoin(STEVE, STEVE_ONLINE, true); // Steve is a bot
         // Steve is online: his live stats replace his file.
         com.wt.mse.model.Player liveSteve = new com.wt.mse.model.Player(STEVE);
         liveSteve.put("custom", "minecraft:jump", 31);
         LiveStatsSource live = background -> CompletableFuture.completedFuture(new LiveStatsSource.Capture(
                 Map.of(STEVE, liveSteve), Map.of(STEVE, STEVE_ONLINE)));
-        stats = new StatsRepository(statsDir, live, new StatsFileService(), new PlayerStatsParser(), 10_000,
+        stats = new StatsRepository(statsDir, live, new StatsFileService(), new PlayerStatsParser(),
+                UnaryOperator.identity(), 10_000,
                 System::currentTimeMillis, profiles::track);
 
         auth = new AuthService(new PasswordStore(dir.resolve("auth.properties")),
@@ -85,10 +94,13 @@ class WebServerTest {
                 new LoginRateLimiter(3, 10_000, 3_600_000), System::currentTimeMillis, 1_000);
 
         SSLContext ssl = https ? TlsContextFactory.selfSigned(dir.resolve("https")) : null;
-        ModConfig config = new ModConfig(0, "127.0.0.1", false, true, https, "", "", 10, 7, 1000, null);
-        skins = new SkinService(dir.resolve("skins"), hash -> SkinServiceTest.skinPng(64, 0xFFFF0000, 0),
-                0, System::currentTimeMillis);
+        ModConfig config = new ModConfig(0, "127.0.0.1", trustProxy, true, 3, https, "", "", 10, 7, 1000, null);
+        skins = new SkinService(dir.resolve("skins"), hash -> {
+                    downloads.add(hash);
+                    return SkinServiceTest.skinPng(64, 0xFFFF0000, 0);
+                }, 0, System::currentTimeMillis);
         skins.start();
+        profiles.setSkinListener(skins::request);
         webServer = new WebServer(config, ssl, stats, profiles, skins, auth,
                 new StatPresentationService(new StatFormattingService()), 90L * 24 * 3600);
         webServer.start();
@@ -201,6 +213,49 @@ class WebServerTest {
         assertEquals(401, get("/heads/" + STEVE_SKIN + ".png", null).statusCode());
     }
 
+    private String skinInRanking(UUID uuid) throws Exception {
+        return json(get("/api/ranking?category=custom&key=jump", null)).getAsJsonObject("view").getAsJsonArray("rows")
+                .asList().stream().map(e -> e.getAsJsonObject())
+                .filter(row -> row.get("uuid").getAsString().equals(uuid.toString())).findFirst()
+                .map(row -> row.has("skin") && !row.get("skin").isJsonNull() ? row.get("skin").getAsString() : null).orElse(null);
+    }
+
+    @Test
+    void aPlayerStillWaitingForMojangHasNoHead() throws Exception {
+        start(false);
+        assertNull(skinInRanking(ALEX));
+    }
+
+    @Test
+    void aDeletedAccountIsGrayUntilTheClassicSteveIsDownloaded() throws Exception {
+        long now = System.currentTimeMillis();
+        Files.writeString(dir.resolve("profiles.json"), "{\"version\":2,\"profiles\":{\"" + ALEX + "\":{\"lastChecked\":"
+                + now + ",\"status\":\"NOT_FOUND\",\"skinChecked\":" + now + "}}}");
+        start(false);
+        assertNull(skinInRanking(ALEX)); // no stand-in while it downloads
+
+        String classic = "1a4af718455d4aab528e7a61f86fa25e6a369d1768dcb13f7df319a713eb810b";
+        skins.request(classic);
+        long deadline = System.currentTimeMillis() + 5000;
+        while (skins.head(classic) == null) {
+            assertTrue(System.currentTimeMillis() < deadline, "head was never ready");
+            Thread.sleep(50);
+        }
+        assertEquals(classic, skinInRanking(ALEX));
+        assertEquals(200, get("/heads/" + classic + ".png", null).statusCode());
+    }
+
+    @Test
+    void headUrlsCannotStartDownloads() throws Exception {
+        start(false);
+        String hash = "292009a4925b58f02c77dadc3ecef07ea4c7472f64e0fdc32ce5522489362680";
+        assertEquals(404, get("/heads/" + hash + ".png", null).statusCode());
+        Thread.sleep(300);
+        assertEquals(404, get("/heads/" + hash + ".png", null).statusCode());
+        assertFalse(downloads.contains(hash));
+        assertFalse(Files.exists(dir.resolve("skins/" + hash + ".png")));
+    }
+
     @Test
     void httpWarningsSettingReachesThePage() throws Exception {
         start(false);
@@ -242,6 +297,59 @@ class WebServerTest {
                 .POST(HttpRequest.BodyPublishers.ofString("{}")).build(), HttpResponse.BodyHandlers.ofString());
         assertEquals(200, logout.statusCode());
         assertEquals(401, get("/api/category?name=custom", cookie).statusCode());
+    }
+
+    /** Raw, because the header lines must arrive exactly as a proxy would send them. */
+    private int wrongLogin(String... forwardedFor) throws Exception {
+        String body = "{\"password\":\"wrong\"}";
+        StringBuilder request = new StringBuilder("POST /api/login HTTP/1.1\r\nHost: x\r\nConnection: close\r\n"
+                + "Content-Type: application/json\r\nContent-Length: " + body.length() + "\r\n");
+        for (String line : forwardedFor) request.append("X-Forwarded-For: ").append(line).append("\r\n");
+        request.append("\r\n").append(body);
+        try (java.net.Socket socket = new java.net.Socket("127.0.0.1", webServer.port())) {
+            socket.setSoTimeout(5_000);
+            socket.getOutputStream().write(request.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            return Integer.parseInt(new String(socket.getInputStream().readAllBytes()).substring(9, 12));
+        }
+    }
+
+    @Test
+    void aForgedForwardedForLineDoesNotAvoidTheLockout() throws Exception {
+        start(false, true);
+        auth.setPassword("pw");
+        // HAProxy keeps the visitor's line and adds its own after it.
+        for (int i = 0; i < 3; i++) assertEquals(401, wrongLogin("6.6.6." + i, "203.0.113.5"));
+        assertEquals(429, wrongLogin("6.6.6.9", "203.0.113.5"));
+        assertEquals(401, wrongLogin("203.0.113.5", "203.0.113.6"), "someone else must not be locked out");
+    }
+
+    @Test
+    void aForgedForwardedForListDoesNotAvoidTheLockout() throws Exception {
+        start(false, true);
+        auth.setPassword("pw");
+        // nginx appends to the visitor's line.
+        for (int i = 0; i < 3; i++) assertEquals(401, wrongLogin("6.6.6." + i + ", 203.0.113.5"));
+        assertEquals(429, wrongLogin("6.6.6.9, 203.0.113.5"));
+    }
+
+    @Test
+    void aPortInForwardedForDoesNotAvoidTheLockout() throws Exception {
+        start(false, true);
+        auth.setPassword("pw");
+        // IIS adds the visitor's port, which is new on every connection.
+        for (int i = 0; i < 3; i++) assertEquals(401, wrongLogin("203.0.113.5:5000" + i));
+        assertEquals(429, wrongLogin("203.0.113.5:50009"));
+        for (int i = 0; i < 3; i++) assertEquals(401, wrongLogin("[2001:db8::1]:5000" + i));
+        assertEquals(429, wrongLogin("[2001:db8::1]:50009"));
+        assertEquals(401, wrongLogin("2001:db8::2"), "a plain IPv6 address has no port to remove");
+    }
+
+    @Test
+    void anEmptyForwardedForFallsBackToTheConnection() throws Exception {
+        start(false, true);
+        auth.setPassword("pw");
+        for (int i = 0; i < 3; i++) assertEquals(401, wrongLogin(","));
+        assertEquals(429, wrongLogin(","));
     }
 
     @Test

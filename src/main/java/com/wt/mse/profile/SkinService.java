@@ -35,11 +35,19 @@ import java.util.function.LongSupplier;
  * (face plus hat layer) that the page shows next to each name.
  *
  * <p>Skins are addressed by their texture hash, so a file never changes: once on disk, it is never downloaded again.
- * Everything runs on one background thread; {@link #head} never blocks.
+ * Everything runs on one background thread. {@link #head} only reads memory, as web requests call it: downloads are
+ * started by {@link #request} alone, for skins learned from joins, the profile cache or the Mojang API, and for
+ * {@link #CLASSIC_STEVE}.
  */
 public class SkinService
 {
     private static final Logger LOGGER = LoggerFactory.getLogger("stats-explorer");
+
+    /**
+     * The beardless Steve of 1.0 to 1.19.2, shown for players who have no skin. Downloaded like any other skin,
+     * because Mojang's textures must not be shipped with the mod.
+     */
+    public static final String CLASSIC_STEVE = "1a4af718455d4aab528e7a61f86fa25e6a369d1768dcb13f7df319a713eb810b";
 
     private static final int MAX_SKIN_BYTES = 256 * 1024;
     private static final long RETRY_AFTER_FAILURE_MS = TimeUnit.MINUTES.toMillis(10);
@@ -104,21 +112,12 @@ public class SkinService
     }
 
     /**
-     * The head image (8×8 PNG) for a skin, or null if it is not ready yet; then it is fetched in the background, from
-     * the disk cache or the texture server.
+     * The head image (8×8 PNG) for a skin, or null if it is not loaded. Never starts a download: the hash can be
+     * anything a visitor typed into the URL.
      */
     public byte[] head(String hash)
     {
-        if(!SkinTextures.isValidHash(hash))
-        {
-            return null;
-        }
-        byte[] head = heads.get(hash);
-        if(head == null)
-        {
-            request(hash);
-        }
-        return head;
+        return hash == null ? null : heads.get(hash);
     }
 
     /** Fetches a skin's head in the background if it is not ready yet. */

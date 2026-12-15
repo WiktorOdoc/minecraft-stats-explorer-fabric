@@ -88,7 +88,10 @@ public class AuthService
             if(correct)
             {
                 rateLimiter.recordSuccess(ip);
-                return new Success(sessions.create());
+                SessionStore.Session session = sessions.create();
+                if(passwordStore.get() == hash) return new Success(session);
+                sessions.remove(session.token()); // the password changed while this one was being checked
+                return new Busy();
             }
             return new WrongPassword(rateLimiter.recordFailure(ip, clock.getAsLong()));
         }

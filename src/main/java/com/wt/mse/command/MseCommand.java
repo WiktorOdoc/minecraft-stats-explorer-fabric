@@ -18,6 +18,8 @@ import net.minecraft.server.permissions.Permissions;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
 import java.util.function.Supplier;
 
 /**
@@ -26,6 +28,9 @@ import java.util.function.Supplier;
  */
 public final class MseCommand
 {
+    /** One thread, so password changes finish in the order they were typed. */
+    private static final Executor PASSWORD_CHANGES = Executors.newSingleThreadExecutor(Thread.ofPlatform().daemon().factory());
+
     private MseCommand()
     {
     }
@@ -66,8 +71,7 @@ public final class MseCommand
             String typed = builder.getRemainingLowerCase();
             for(Player player : snapshot.players())
             {
-                String name = runtime.profiles().getName(player.getUUID());
-                String suggestion = name != null ? name : player.getUUID().toString();
+                String suggestion = label(runtime, player.getUUID());
                 if(suggestion.toLowerCase().startsWith(typed))
                 {
                     builder.suggest(suggestion);
@@ -77,13 +81,29 @@ public final class MseCommand
         return builder.buildFuture();
     }
 
-    private static int mark(CommandSourceStack source, ExplorerRuntime runtime, String target, boolean bot)
+    private static String label(ExplorerRuntime runtime, UUID uuid)
+    {
+        String name = runtime.profiles().getName(uuid);
+        return name != null ? name : uuid.toString();
+    }
+
+    /** The latest stats, or null after telling the sender why there are none. */
+    private static StatsRepository.Snapshot loadedStats(CommandSourceStack source, ExplorerRuntime runtime)
     {
         StatsRepository.Snapshot snapshot = runtime == null ? null : runtime.stats().current();
         if(snapshot == null)
         {
             source.sendFailure(Component.literal(runtime == null ? "Stats Explorer is not running."
                     : "Player stats are still loading, try again in a moment."));
+        }
+        return snapshot;
+    }
+
+    private static int mark(CommandSourceStack source, ExplorerRuntime runtime, String target, boolean bot)
+    {
+        StatsRepository.Snapshot snapshot = loadedStats(source, runtime);
+        if(snapshot == null)
+        {
             return 0;
         }
 
@@ -112,7 +132,7 @@ public final class MseCommand
         }
 
         UUID uuid = matches.getFirst();
-        String name = runtime.profiles().getName(uuid) != null ? runtime.profiles().getName(uuid) : uuid.toString();
+        String name = label(runtime, uuid);
         if(bot)
         {
             runtime.profiles().markBot(uuid);
@@ -129,18 +149,16 @@ public final class MseCommand
 
     private static int listBots(CommandSourceStack source, ExplorerRuntime runtime)
     {
-        StatsRepository.Snapshot snapshot = runtime == null ? null : runtime.stats().current();
+        StatsRepository.Snapshot snapshot = loadedStats(source, runtime);
         if(snapshot == null)
         {
-            source.sendFailure(Component.literal(runtime == null ? "Stats Explorer is not running."
-                    : "Player stats are still loading, try again in a moment."));
             return 0;
         }
 
         List<String> bots = snapshot.players().stream()
                 .map(Player::getUUID)
                 .filter(uuid -> runtime.profiles().kind(uuid) == PlayerKind.BOT)
-                .map(uuid -> runtime.profiles().getName(uuid) != null ? runtime.profiles().getName(uuid) : uuid.toString())
+                .map(uuid -> label(runtime, uuid))
                 .sorted(String.CASE_INSENSITIVE_ORDER)
                 .toList();
         source.sendSuccess(() -> Component.literal(bots.isEmpty() ? "No bots."
@@ -170,7 +188,7 @@ public final class MseCommand
             {
                 throw new RuntimeException(e);
             }
-        }).whenComplete((ignored, error) -> server.execute(() ->
+        }, PASSWORD_CHANGES).whenComplete((ignored, error) -> server.execute(() ->
         {
             if(error != null)
             {
@@ -203,16 +221,9 @@ public final class MseCommand
 
     private static int reloadCache(CommandSourceStack source, ExplorerRuntime runtime)
     {
-        if(runtime == null)
-        {
-            source.sendFailure(Component.literal("Stats Explorer is not running."));
-            return 0;
-        }
-
-        var snapshot = runtime.stats().current();
+        StatsRepository.Snapshot snapshot = loadedStats(source, runtime);
         if(snapshot == null)
         {
-            source.sendFailure(Component.literal("Player stats are still loading, try again in a moment."));
             return 0;
         }
 

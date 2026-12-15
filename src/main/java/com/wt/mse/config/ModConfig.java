@@ -1,18 +1,27 @@
 package com.wt.mse.config;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import java.io.IOException;
-import java.io.Reader;
+import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.Properties;
+import java.util.regex.Pattern;
 
-/** {@code config/stats-explorer/stats-explorer.properties}. Read once at server start. */
+/**
+ * {@code config/stats-explorer/stats-explorer.properties}. Read once at server start, which also appends any settings
+ * the file does not have yet. To add a setting, add it to the record, {@link #fromProperties} and the default file.
+ */
 public record ModConfig(
         int port,
         String bindAddress,
         boolean trustProxy,
         boolean httpWarnings,
+        int requestTimeoutSeconds,
         boolean httpsEnabled,
         String httpsCertificate,
         String httpsPrivateKey,
@@ -22,6 +31,7 @@ public record ModConfig(
         Boolean offlineUuidsAreBots)
 {
     public static final String FILE_NAME = "stats-explorer.properties";
+    private static final Logger LOGGER = LoggerFactory.getLogger("stats-explorer");
 
     private static final String DEFAULT_FILE = """
             # Stats Explorer configuration. Changes take effect after a server restart.
@@ -39,6 +49,10 @@ public record ModConfig(
             # Warn that the password is sent unencrypted while a password is set and HTTPS is off: in the server
             # log, after /mse setpassword, and on the page's login form. Set to false to hide these warnings.
             web.http-warnings=true
+            # A request that takes longer than this many seconds is cut off, so slow or stalled connections cannot
+            # block the page. That includes waiting for a lagging server and sending the response: raise it if
+            # visitors with slow connections get "Connection lost".
+            web.request-timeout-seconds=3
 
             # ---- HTTPS ----
             # Encrypts the connection, so the password and the session cookie cannot be read on the way.
@@ -46,6 +60,7 @@ public record ModConfig(
             # Certificate chain and private key in PEM format, e.g. Let's Encrypt's fullchain.pem and privkey.pem.
             # Relative paths are resolved from the server folder. The key must be unencrypted PKCS#8
             # ("BEGIN PRIVATE KEY"); convert other keys with: openssl pkcs8 -topk8 -nocrypt -in key.pem -out key8.pem
+            # On Windows write paths with forward slashes (C:/certs/fullchain.pem), backslashes get lost in this file.
             # Leave both empty to generate a self-signed certificate. It encrypts just as well, but browsers show a
             # warning the first time.
             https.certificate=
@@ -57,8 +72,8 @@ public record ModConfig(
             stats.refresh-interval-seconds=10
 
             # ---- Player names ----
-            # Names not confirmed by anything (online player, the server's usercache.json, or the Mojang API) for
-            # this many days are looked up from the Mojang API again.
+            # Names not confirmed by the player being online or by the Mojang API for this many days are looked up
+            # from the Mojang API again. The server's usercache.json only fills in unknown names, at server start.
             profiles.recheck-days=7
             # Minimum time between two Mojang API requests, in milliseconds.
             profiles.api-delay-ms=1000
@@ -77,7 +92,7 @@ public record ModConfig(
         return fromProperties(new Properties());
     }
 
-    /** Loads the config, creating it with defaults and comments if it does not exist yet. */
+    /** Loads the config. Creates it with defaults and comments, or appends the settings it does not have yet. */
     public static ModConfig load(Path configDirectory) throws IOException
     {
         Path file = configDirectory.resolve(FILE_NAME);
@@ -87,12 +102,59 @@ public record ModConfig(
             Files.writeString(file, DEFAULT_FILE, StandardCharsets.UTF_8);
         }
 
+        String text = Files.readString(file, StandardCharsets.UTF_8);
         Properties properties = new Properties();
-        try(Reader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8))
+        properties.load(new StringReader(text));
+        ModConfig config = fromProperties(properties); // first, so a file with an invalid value is left alone
+        addMissingSettings(file, text, properties);
+        return config;
+    }
+
+    /** Only appends: rewriting the file would lose the admin's comments and formatting. */
+    private static void addMissingSettings(Path file, String text, Properties loaded)
+    {
+        String newline = text.contains("\r\n") ? "\r\n" : "\n";
+        StringBuilder missing = new StringBuilder();
+        StringBuilder block = new StringBuilder(); // a setting with the comments above it
+        for(String line : DEFAULT_FILE.lines().toList())
         {
-            properties.load(reader);
+            if(line.isEmpty())
+            {
+                block.setLength(0);
+                continue;
+            }
+            block.append(line).append(newline);
+            if(!line.startsWith("#"))
+            {
+                String key = line.substring(0, line.indexOf('='));
+                if(!loaded.containsKey(key) && !isCommentedOut(text, key))
+                {
+                    missing.append(newline).append(block);
+                }
+                block.setLength(0);
+            }
         }
-        return fromProperties(properties);
+        if(missing.isEmpty())
+        {
+            return;
+        }
+
+        try
+        {
+            String lineEnd = text.isEmpty() || text.endsWith("\n") ? "" : newline;
+            Files.writeString(file, lineEnd + missing, StandardCharsets.UTF_8, StandardOpenOption.APPEND);
+            LOGGER.info("Added new settings to the end of {}", file);
+        }
+        catch(IOException e)
+        {
+            LOGGER.warn("Could not add new settings to {}, their defaults apply: {}", file, e.toString());
+        }
+    }
+
+    /** Counts as present: uncommenting it later would otherwise lose to the appended line, as the last one wins. */
+    private static boolean isCommentedOut(String text, String key)
+    {
+        return Pattern.compile("(?m)^[ \\t]*[#!][ \\t]*" + Pattern.quote(key) + "[ \\t]*[=:]").matcher(text).find();
     }
 
     static ModConfig fromProperties(Properties p)
@@ -102,6 +164,7 @@ public record ModConfig(
                 p.getProperty("web.bind-address", "").strip(),
                 booleanValue(p, "web.trust-proxy", false),
                 booleanValue(p, "web.http-warnings", true),
+                intValue(p, "web.request-timeout-seconds", 3, 1, 300),
                 booleanValue(p, "https.enabled", false),
                 p.getProperty("https.certificate", "").strip(),
                 p.getProperty("https.private-key", "").strip(),

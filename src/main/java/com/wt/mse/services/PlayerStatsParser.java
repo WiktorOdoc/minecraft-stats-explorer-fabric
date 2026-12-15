@@ -8,26 +8,10 @@ import com.google.gson.JsonPrimitive;
 import com.wt.mse.model.Player;
 
 import java.io.IOException;
-import java.util.LinkedHashMap;
 import java.util.Map;
 
 public class PlayerStatsParser
 {
-    private static final Map<String, String> SECTIONS = new LinkedHashMap<>();
-
-    static
-    {
-        SECTIONS.put("minecraft:custom", "custom");
-        SECTIONS.put("minecraft:mined", "mined");
-        SECTIONS.put("minecraft:broken", "broken");
-        SECTIONS.put("minecraft:dropped", "dropped");
-        SECTIONS.put("minecraft:used", "used");
-        SECTIONS.put("minecraft:crafted", "crafted");
-        SECTIONS.put("minecraft:picked_up", "picked_up");
-        SECTIONS.put("minecraft:killed", "killed");
-        SECTIONS.put("minecraft:killed_by", "killed_by");
-    }
-
     public void loadFromJson(Player player, String json) throws IOException
     {
         JsonElement root;
@@ -56,11 +40,11 @@ public class PlayerStatsParser
             root = statsRoot;
         }
 
-        for(Map.Entry<String, String> section : SECTIONS.entrySet()) // Loop through each section and populate the corresponding stat map
+        for(String category : Player.CATEGORIES) // Loop through each section and populate the corresponding stat map
         {
-            if(root.get(section.getKey()) instanceof JsonObject sectionJson)
+            if(root.get("minecraft:" + category) instanceof JsonObject sectionJson)
             {
-                populate(player, section.getValue(), sectionJson);
+                populate(player, category, sectionJson);
             }
         }
         player.trim();

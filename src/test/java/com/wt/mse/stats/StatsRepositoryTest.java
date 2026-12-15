@@ -19,6 +19,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.UnaryOperator;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -35,17 +36,20 @@ class StatsRepositoryTest {
     private final AtomicInteger captures = new AtomicInteger();
     private volatile LiveStatsSource.Capture live = LiveStatsSource.Capture.EMPTY;
     private volatile boolean failCapture;
+    private volatile CompletableFuture<LiveStatsSource.Capture> lag;
     private final List<Collection<UUID>> refreshed = new ArrayList<>();
     private StatsRepository repository;
+    private UnaryOperator<com.google.gson.JsonElement> launchUpgrade = UnaryOperator.identity();
 
     private StatsRepository createRepository() {
         LiveStatsSource source = background -> {
             captures.incrementAndGet();
+            if (lag != null) return lag;
             return failCapture ? CompletableFuture.failedFuture(new IllegalStateException("server stopped"))
                     : CompletableFuture.completedFuture(live);
         };
         repository = new StatsRepository(statsDir, source, new StatsFileService(), new PlayerStatsParser(),
-                10_000, clock::get, (players, names) -> refreshed.add(players));
+                launchUpgrade, 10_000, clock::get, (players, names) -> refreshed.add(players));
         return repository;
     }
 
@@ -132,6 +136,59 @@ class StatsRepositoryTest {
         StatsRepository.Snapshot snapshot = createRepository().refreshNow().get(5, TimeUnit.SECONDS);
 
         assertEquals(7, jumps(snapshot, ONLINE));
+    }
+
+    @Test
+    void onlyTheFirstLoadConvertsOldFiles() throws Exception {
+        AtomicInteger conversions = new AtomicInteger();
+        launchUpgrade = json -> {
+            conversions.incrementAndGet();
+            return com.google.gson.JsonParser.parseString("{\"stats\":{\"minecraft:custom\":{\"minecraft:jump\":500}}}");
+        };
+        writeStats(OFFLINE, 5, 1000);
+        StatsRepository repo = createRepository();
+        assertEquals(500, jumps(repo.refreshNow().get(5, TimeUnit.SECONDS), OFFLINE));
+        assertEquals(500, jumps(repo.refreshNow().get(5, TimeUnit.SECONDS), OFFLINE)); // unchanged: stays converted
+
+        writeStats(OFFLINE, 6, 2000); // changed while running: the game wrote it
+        assertEquals(6, jumps(repo.refreshNow().get(5, TimeUnit.SECONDS), OFFLINE));
+        assertEquals(1, conversions.get());
+        assertTrue(Files.readString(statsDir.resolve(OFFLINE + ".json")).contains(":6"));
+    }
+
+    @Test
+    void aLagSpikeKeepsThePreviousStats() throws Exception {
+        writeStats(ONLINE, 1, 1000); // the last save, far behind the live stats
+        live = new LiveStatsSource.Capture(Map.of(ONLINE, livePlayer(ONLINE, 999)), Map.of());
+        StatsRepository repo = createRepository();
+        repo.refreshNow().get(5, TimeUnit.SECONDS);
+
+        lag = new CompletableFuture<>();
+        clock.addAndGet(11_000);
+        CompletableFuture<StatsRepository.Snapshot> refresh = repo.requestFresh();
+        Thread.sleep(5_500); // longer than the capture timeout that used to publish the file's stats
+        assertEquals(999, jumps(repo.awaitFresh(50), ONLINE));
+        assertEquals(java.util.Set.of(ONLINE), repo.current().online());
+        assertEquals(2, captures.get(), "only one task may wait for the lagging server thread");
+
+        lag.complete(new LiveStatsSource.Capture(Map.of(ONLINE, livePlayer(ONLINE, 1200)), Map.of()));
+        assertEquals(1200, jumps(refresh.get(5, TimeUnit.SECONDS), ONLINE));
+    }
+
+    @Test
+    void aFailedCaptureKeepsThePreviousStats() throws Exception {
+        writeStats(ONLINE, 1, 1000);
+        live = new LiveStatsSource.Capture(Map.of(ONLINE, livePlayer(ONLINE, 999)), Map.of());
+        StatsRepository repo = createRepository();
+        repo.refreshNow().get(5, TimeUnit.SECONDS);
+
+        failCapture = true;
+        clock.addAndGet(11_000);
+        assertEquals(999, jumps(repo.awaitFresh(2_000), ONLINE));
+
+        failCapture = false;
+        live = new LiveStatsSource.Capture(Map.of(ONLINE, livePlayer(ONLINE, 1200)), Map.of());
+        assertEquals(1200, jumps(repo.awaitFresh(2_000), ONLINE));
     }
 
     @Test

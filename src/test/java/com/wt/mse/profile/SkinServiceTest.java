@@ -93,7 +93,7 @@ public class SkinServiceTest {
         byte[] skin = skinPng(64, 0xFFFF0000, 0);
         SkinService skins = new SkinService(dir, hash -> { downloads.incrementAndGet(); return skin; }, 0, clock::get);
 
-        assertNull(skins.head(HASH)); // not ready: queued
+        assertNull(skins.head(HASH)); // not ready
         assertTrue(skins.process(HASH));
         assertNotNull(skins.head(HASH));
         assertArrayEquals(skin, Files.readAllBytes(dir.resolve(HASH + ".png")));
@@ -120,6 +120,21 @@ public class SkinServiceTest {
         clock.addAndGet(TimeUnit.MINUTES.toMillis(11));
         skins.process(HASH);
         assertEquals(2, downloads.get());
+    }
+
+    @Test
+    void readingAHeadNeverStartsADownload() throws Exception {
+        AtomicInteger downloads = new AtomicInteger();
+        SkinService skins = new SkinService(dir, hash -> { downloads.incrementAndGet(); throw new IOException("no"); },
+                0, clock::get);
+        skins.start();
+        try {
+            assertNull(skins.head(HASH));
+            Thread.sleep(300);
+            assertEquals(0, downloads.get());
+        } finally {
+            skins.stop();
+        }
     }
 
     @Test

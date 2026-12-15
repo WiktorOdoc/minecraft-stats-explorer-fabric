@@ -1,5 +1,7 @@
 package com.wt.mse.stats;
 
+import com.google.gson.JsonElement;
+import com.google.gson.JsonParser;
 import com.wt.mse.model.Player;
 import com.wt.mse.profile.OnlineProfile;
 import com.wt.mse.services.PlayerStatsParser;
@@ -19,12 +21,14 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.LongSupplier;
+import java.util.function.UnaryOperator;
 
 /**
  * Holds the latest snapshot of every player's stats.
@@ -34,11 +38,13 @@ import java.util.function.LongSupplier;
  * (see {@link LiveStatsSource}), then, on this class's own thread, re-reads only the stats files whose size or
  * modification time changed and puts the online players' live stats on top. A player who logs out is saved to disk by
  * the game, so the next refresh picks up their file.
+ *
+ * <p>Only the first load converts stats files from older game versions. A file that changes later was just written
+ * by the running game, so it is current already.
  */
 public class StatsRepository implements AutoCloseable
 {
     private static final Logger LOGGER = LoggerFactory.getLogger("stats-explorer");
-    private static final long CAPTURE_TIMEOUT_MS = 5_000;
 
     public record Snapshot(List<Player> players, Set<UUID> online, long createdAt) {}
 
@@ -63,23 +69,22 @@ public class StatsRepository implements AutoCloseable
     private volatile Snapshot snapshot;
     private CompletableFuture<Snapshot> inFlight; // guarded by lock
     private Map<UUID, CachedFile> diskCache = new HashMap<>(); // only touched on the executor thread
+    private UnaryOperator<JsonElement> launchUpgrade; // only touched on the executor thread; null after the first load
 
+    /** @param launchUpgrade converts old stats files, for the first load only */
     public StatsRepository(Path statsDirectory, LiveStatsSource liveSource, StatsFileService fileService,
-                           PlayerStatsParser parser, long refreshIntervalMs, LongSupplier clock, RefreshListener listener)
+                           PlayerStatsParser parser, UnaryOperator<JsonElement> launchUpgrade,
+                           long refreshIntervalMs, LongSupplier clock, RefreshListener listener)
     {
         this.statsDirectory = statsDirectory;
         this.liveSource = liveSource;
         this.fileService = fileService;
         this.parser = parser;
+        this.launchUpgrade = launchUpgrade;
         this.refreshIntervalMs = refreshIntervalMs;
         this.clock = clock;
         this.listener = listener;
-        this.executor = Executors.newSingleThreadExecutor(runnable ->
-        {
-            Thread thread = new Thread(runnable, "stats-explorer-stats");
-            thread.setDaemon(true);
-            return thread;
-        });
+        this.executor = Executors.newSingleThreadExecutor(Thread.ofPlatform().daemon().name("stats-explorer-stats").factory());
     }
 
     /** The latest snapshot, or null before the first load finished. Never blocks. */
@@ -149,11 +154,14 @@ public class StatsRepository implements AutoCloseable
             capture = CompletableFuture.failedFuture(e);
         }
 
+        // No timeout: during a lag spike the one refresh waits, and visitors get the previous snapshot.
         CompletableFuture<Snapshot> refresh = capture
-                .orTimeout(CAPTURE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
                 .exceptionally(error ->
                 {
-                    // Online players then show the stats from their last save instead of live ones.
+                    if(snapshot != null)
+                    {
+                        throw new CompletionException(error); // keeps the previous snapshot: the files are older
+                    }
                     LOGGER.warn("Could not copy online players' stats from the server thread: {}", error.toString());
                     return LiveStatsSource.Capture.EMPTY;
                 })
@@ -194,6 +202,7 @@ public class StatsRepository implements AutoCloseable
             throw new UncheckedIOException("Could not list " + statsDirectory, e); // keeps the previous snapshot
         }
 
+        UnaryOperator<JsonElement> upgrade = launchUpgrade != null ? launchUpgrade : UnaryOperator.identity();
         Map<UUID, CachedFile> newCache = new HashMap<>();
         Map<UUID, Player> players = new LinkedHashMap<>();
 
@@ -205,7 +214,7 @@ public class StatsRepository implements AutoCloseable
             // Online players' files are skipped: their live stats replace them below anyway.
             if(changed && !capture.stats().containsKey(file.uuid()))
             {
-                Player player = readFile(file);
+                Player player = readFile(file, upgrade);
                 if(player != null)
                 {
                     cached = new CachedFile(file.size(), file.lastModified(), player);
@@ -222,6 +231,7 @@ public class StatsRepository implements AutoCloseable
         players.putAll(capture.stats());
 
         diskCache = newCache;
+        launchUpgrade = null;
 
         try
         {
@@ -235,12 +245,12 @@ public class StatsRepository implements AutoCloseable
         return new Snapshot(List.copyOf(players.values()), Set.copyOf(capture.stats().keySet()), clock.getAsLong());
     }
 
-    private Player readFile(StatFile file)
+    private Player readFile(StatFile file, UnaryOperator<JsonElement> upgrade)
     {
         try
         {
             Player player = new Player(file.uuid());
-            parser.loadFromJson(player, fileService.getJsonString(file.path()));
+            parser.loadFromJson(player, upgrade.apply(JsonParser.parseString(fileService.getJsonString(file.path()))));
             return player;
         }
         catch(IOException | RuntimeException e)

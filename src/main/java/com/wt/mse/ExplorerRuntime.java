@@ -11,16 +11,11 @@ import com.wt.mse.web.WebServer;
 public record ExplorerRuntime(ModConfig config, StatsRepository stats, ProfileService profiles, SkinService skins,
                               AuthService auth, WebServer webServer)
 {
-    /** True if the page is served over HTTPS, or the admin said a reverse proxy handles it. */
-    public boolean webServerIsSecure()
-    {
-        return (webServer != null && webServer.isHttps()) || config.trustProxy();
-    }
-
     /** True if admins should be warned that the password travels unencrypted (and they did not turn that off). */
     public boolean shouldWarnInsecure()
     {
-        return config.httpWarnings() && !webServerIsSecure();
+        boolean secure = (webServer != null && webServer.isHttps()) || config.trustProxy(); // the proxy does HTTPS
+        return config.httpWarnings() && !secure;
     }
 
     void stop()

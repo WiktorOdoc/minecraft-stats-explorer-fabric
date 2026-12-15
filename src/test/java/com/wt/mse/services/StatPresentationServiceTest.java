@@ -52,6 +52,30 @@ class StatPresentationServiceTest {
     }
 
     @Test
+    void aTableNeedsOnlyOnePassOverThePlayers() {
+        int[] reads = {0};
+        List<Player> players = new java.util.ArrayList<>();
+        for (int i = 0; i < 10; i++) {
+            Player player = new Player(new UUID(0, i)) {
+                @Override
+                public it.unimi.dsi.fastutil.objects.Object2IntMap<String> getCategory(String category) {
+                    reads[0]++;
+                    return super.getCategory(category);
+                }
+            };
+            for (int stat = 0; stat < 50; stat++) player.put("mined", "minecraft:block" + stat, 7);
+            players.add(player);
+        }
+
+        List<CategoryRow> rows = service.generateData("mined", players, info);
+
+        assertEquals(10, reads[0]);
+        assertEquals(rows.stream().map(CategoryRow::key).sorted().toList(), rows.stream().map(CategoryRow::key).toList());
+        assertEquals(70, rows.getFirst().total());
+        assertEquals(new UUID(0, 0).toString(), rows.getFirst().holder().uuid()); // a tie goes to the first
+    }
+
+    @Test
     void timeStatsAreFormattedAndPlayersWithoutTheStatCountAsZero() {
         StatView view = service.getPlayerData("custom", "play_time", players(), info);
 

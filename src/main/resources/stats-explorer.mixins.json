@@ -3,6 +3,7 @@
 	"package": "com.wt.mse.mixin",
 	"compatibilityLevel": "JAVA_25",
 	"mixins": [
+		"CachedUserNameToIdResolverAccessor",
 		"PlayerListMixin",
 		"StatsCounterAccessor"
 	],

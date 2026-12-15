@@ -164,7 +164,7 @@ th.sorted-desc::after { content: " \25BC"; font-size: 10px; }
 }
 .head-bot .filled { fill: var(--text); stroke: none; }
 
-.unknown { color: var(--muted); font-style: italic; }
+.unknown { color: var(--muted); font-style: italic; white-space: normal; } /* a UUID may wrap when space is short */
 .bot-name { color: var(--muted); }
 .tag {
     display: inline-block;

@@ -17,28 +17,31 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.function.LongSupplier;
+import java.util.function.UnaryOperator;
 
 /**
  * Resolves player names and skins. Names come from, in this order:
  * <ol>
  *     <li>the player's current name, if they are online</li>
- *     <li>the server's own name cache ({@code usercache.json})</li>
- *     <li>this mod's cache ({@code config/stats-explorer/cache/profiles.json}), which also remembers players the
- *     server's cache has dropped (it keeps at most 1000 entries, for one month)</li>
+ *     <li>this mod's cache ({@code config/stats-explorer/cache/profiles.json}, held in memory)</li>
+ *     <li>the server's {@code usercache.json}, read once at server start and only for names that are still unknown
+ *     (see {@link #addUnconfirmedNames}): it never replaces a name</li>
  *     <li>the Mojang API, from a background thread, at most one request per {@code apiDelayMs}</li>
  * </ol>
- * A name counts as checked when it came from any of these. Names not checked for {@code recheckMs} are queued for
- * the API again, so renames are picked up. Offline-mode UUIDs (version 3, used by offline servers and many bots)
- * never go to the API, because Mojang cannot know them.
+ * Only an online player or the API confirms a name. Names not confirmed for {@code recheckMs}, or never, are queued
+ * for the API, so renames are picked up. Offline-mode UUIDs (version 3, used by offline servers and many bots)
+ * never go to the API, because Mojang cannot know them. If one is still without a name, {@link OfflineNames} is
+ * asked once, and the answer is saved, also when there is none.
  *
  * <p>Skins follow the same rules, except that {@code usercache.json} has none: an online player's profile carries
  * their current skin, otherwise it comes from this mod's cache or the API (the same request returns name and skin).
@@ -54,14 +57,21 @@ public class ProfileService
 
     private static final long RETRY_AFTER_FAILURE_MS = TimeUnit.MINUTES.toMillis(10);
     private static final long RATE_LIMIT_PAUSE_MS = TimeUnit.SECONDS.toMillis(60);
-    private static final long SAVE_INTERVAL_MS = TimeUnit.SECONDS.toMillis(60);
+    /** Names and skins can be looked up again, so they are saved rarely. */
+    private static final long SAVE_INTERVAL_MS = TimeUnit.MINUTES.toMillis(5);
+    /** How often to look whether a save is due. Who is a bot cannot be looked up again, so that is saved this soon. */
+    private static final long SAVE_CHECK_MS = TimeUnit.SECONDS.toMillis(5);
+    private static final long SAVE_RETRY_MS = TimeUnit.MINUTES.toMillis(1);
+    /** Version 1 counted names from usercache.json as confirmed, so its names are all checked once more. */
+    private static final int CACHE_VERSION = 2;
     /** A name confirmed by a local source is rewritten to the cache file at most this often, to limit disk writes. */
     private static final long LOCAL_CONFIRM_INTERVAL_MS = TimeUnit.HOURS.toMillis(1);
 
     public enum Status { FOUND, NOT_FOUND }
 
     /**
-     * @param lastChecked  when the name was last confirmed by anything
+     * @param lastChecked  when the name was last confirmed by an online player or the API; 0 if never. For an
+     *                     offline-mode UUID without a name: when {@link OfflineNames} found none
      * @param seenAsBot    this UUID joined as a bot (Carpet fake player), or was marked as one with /mse markbot
      * @param seenAsPlayer this UUID joined as a real player, or was marked as one with /mse markplayer. Wins over
      *                     {@code seenAsBot}: practically every player has been spawned as a bot at some point.
@@ -69,7 +79,7 @@ public class ProfileService
      *                     is not known
      * @param slim         the skin is for the slim model
      * @param skinChecked  when the skin was last confirmed by an online player's profile or the API; 0 if never.
-     *                     Separate from {@code lastChecked} because usercache.json confirms names but has no skins.
+     *                     Separate from {@code lastChecked} because not every online profile has a skin.
      */
     public record CachedProfile(String name, long lastChecked, Status status, boolean seenAsBot, boolean seenAsPlayer,
                                 String skin, boolean slim, long skinChecked)
@@ -99,16 +109,8 @@ public class ProfileService
 
     private record CacheFile(int version, Map<String, CachedProfile> profiles) {}
 
-    /** A source of names that needs no network request, such as the server's {@code usercache.json}. */
-    @FunctionalInterface
-    public interface LocalNameSource
-    {
-        Optional<String> lookup(UUID uuid);
-    }
-
     private final Gson gson = new GsonBuilder().setPrettyPrinting().create();
     private final Path cacheFile;
-    private final LocalNameSource localNames;
     private final NicknameService api;
     private final long recheckMs;
     private final long apiDelayMs;
@@ -121,25 +123,30 @@ public class ProfileService
     private final Set<UUID> queued = ConcurrentHashMap.newKeySet();
 
     private volatile boolean dirty;
+    private volatile boolean saveSoon;
+    private long nextSave; // guarded by this
+    /** profiles.json could not be read completely, so it is renamed instead of overwritten. */
+    private boolean damaged;
     private volatile boolean running;
     private volatile Consumer<String> skinListener = hash -> {};
     private Thread worker;
+    private ScheduledExecutorService saver;
 
     /**
      * @param offlineUuidsAreBots treat players with an offline-mode (version 3) UUID as bots unless they were seen
      *                            joining as real players. Right for online-mode servers, where real players always
      *                            have Mojang (version 4) UUIDs; wrong for offline-mode servers, where everyone has one.
      */
-    public ProfileService(Path cacheFile, LocalNameSource localNames, NicknameService api,
+    public ProfileService(Path cacheFile, NicknameService api,
                           long recheckMs, long apiDelayMs, LongSupplier clock, boolean offlineUuidsAreBots)
     {
         this.offlineUuidsAreBots = offlineUuidsAreBots;
         this.cacheFile = cacheFile;
-        this.localNames = localNames;
         this.api = api;
         this.recheckMs = recheckMs;
         this.apiDelayMs = apiDelayMs;
         this.clock = clock;
+        this.nextSave = clock.getAsLong() + SAVE_INTERVAL_MS;
     }
 
     /** The player's name, or null if it is not known (yet). Never blocks. */
@@ -159,6 +166,24 @@ public class ProfileService
     {
         CachedProfile profile = cache.get(uuid);
         return profile == null ? null : profile.skin();
+    }
+
+    /**
+     * True if there is no skin to wait for: Mojang answered without one (e.g. a deleted account), or it is a real
+     * player whose UUID Mojang cannot know. False while a lookup is still to come, and for bots with made-up names.
+     */
+    public boolean hasNoSkin(UUID uuid)
+    {
+        if(getSkin(uuid) != null)
+        {
+            return false;
+        }
+        if(!isMojangUuid(uuid))
+        {
+            return kind(uuid) == PlayerKind.PLAYER;
+        }
+        CachedProfile profile = cache.get(uuid);
+        return profile != null && profile.skinChecked() > 0;
     }
 
     /** Every skin texture hash in the cache. */
@@ -204,17 +229,13 @@ public class ProfileService
      */
     public void markBot(UUID uuid)
     {
-        cache.compute(uuid, (key, old) -> (old == null ? CachedProfile.EMPTY : old).withFlags(true, false));
-        dirty = true;
+        updateFlags(uuid, profile -> profile.withFlags(true, false));
     }
 
     /** Marks a bot as a real player (e.g. a false positive on an offline-mode UUID). */
     public void markPlayer(UUID uuid)
     {
-        cache.compute(uuid, (key, old) -> old == null
-                ? CachedProfile.EMPTY.withFlags(false, true)
-                : old.withFlags(old.seenAsBot(), true));
-        dirty = true;
+        recordSeen(uuid, false);
     }
 
     /** The UUIDs among {@code candidates} whose known name is {@code name}, ignoring case. */
@@ -231,26 +252,37 @@ public class ProfileService
         return matches;
     }
 
-    /** Called on the server thread whenever someone joins, with whether it is a bot. Their name and skin are current. */
+    /**
+     * Fills in names for players who have none, without confirming them: the API still checks them. Used for
+     * usercache.json at server start. A name that is already known is never replaced.
+     */
+    public void addUnconfirmedNames(Map<UUID, String> names)
+    {
+        names.forEach(this::addUnconfirmedName);
+    }
+
+    private void addUnconfirmedName(UUID uuid, String name)
+    {
+        if(getName(uuid) == null)
+        {
+            update(uuid, profile -> profile.name() != null ? profile
+                    : profile.withName(name, profile.lastChecked(), Status.FOUND));
+            dirty = true;
+        }
+    }
+
+    /** Called on the server thread whenever someone joins, with whether it is a bot. Their skin is current. */
     public void recordJoin(UUID uuid, OnlineProfile online, boolean bot)
     {
-        long now = clock.getAsLong();
-        SkinTextures.Skin skin = SkinTextures.parse(online.textures()).orElse(null);
-        cache.compute(uuid, (key, old) ->
-        {
-            CachedProfile base = old == null ? CachedProfile.EMPTY : old;
-            CachedProfile updated = base.withName(online.name(), now, Status.FOUND)
-                    .withFlags(bot || base.seenAsBot(), !bot || base.seenAsPlayer());
-            return skin == null ? updated : updated.withSkin(skin, now);
-        });
-        dirty = true;
-        notifySkin(skin);
+        recordOnline(uuid, online);
+        recordSeen(uuid, bot);
     }
 
     /** Records a current name and skin without saying anything about bot or player (used for Carpet shadows). */
     public void recordOnline(UUID uuid, OnlineProfile online)
     {
-        recordLocal(uuid, online.name(), SkinTextures.parse(online.textures()).orElse(null), clock.getAsLong());
+        updateFromOnline(uuid, online, clock.getAsLong());
+        notifySkin(getSkin(uuid));
     }
 
     public int pendingLookups()
@@ -259,9 +291,9 @@ public class ProfileService
     }
 
     /**
-     * Called after every stats refresh with every player who has stats. Updates names and skins from the local sources
-     * (online players' profiles; usercache.json for names only) and queues an API lookup for players whose name or
-     * skin has not been checked by anything recently.
+     * Called after every stats refresh with every player who has stats. Updates names and skins from online players'
+     * profiles, passes known skins to the skin listener (which retries failed downloads), and queues an API lookup for
+     * players whose name or skin has not been confirmed recently.
      */
     public void track(Collection<UUID> players, Map<UUID, OnlineProfile> online)
     {
@@ -271,17 +303,10 @@ public class ProfileService
             OnlineProfile onlineProfile = online.get(uuid);
             if(onlineProfile != null)
             {
-                recordLocal(uuid, onlineProfile.name(), SkinTextures.parse(onlineProfile.textures()).orElse(null), now);
-            }
-            else
-            {
-                String localName = lookupLocal(uuid);
-                if(localName != null)
-                {
-                    recordLocal(uuid, localName, null, now);
-                }
+                updateFromOnline(uuid, onlineProfile, now);
             }
 
+            notifySkin(getSkin(uuid));
             CachedProfile existing = cache.get(uuid);
             if(existing != null && now - existing.lastChecked() < recheckMs && now - existing.skinChecked() < recheckMs)
             {
@@ -298,6 +323,32 @@ public class ProfileService
             }
             enqueue(uuid);
         }
+        findOfflineNames(players, now); // last, so only for players who got no name any other way
+    }
+
+    private void findOfflineNames(Collection<UUID> players, long now)
+    {
+        Set<UUID> nameless = new HashSet<>();
+        for(UUID uuid : players)
+        {
+            CachedProfile profile = cache.get(uuid);
+            if(uuid.version() == 3 && (profile == null || (profile.name() == null && profile.lastChecked() == 0)))
+            {
+                nameless.add(uuid);
+            }
+        }
+        if(nameless.isEmpty())
+        {
+            return;
+        }
+
+        Map<UUID, String> found = OfflineNames.find(nameless);
+        addUnconfirmedNames(found);
+        nameless.removeAll(found.keySet());
+        nameless.forEach(uuid -> update(uuid, profile -> profile.name() != null ? profile
+                : profile.withName(null, now, Status.NOT_FOUND))); // so it is not searched again
+        markDirtySaveSoon();
+        LOGGER.info("Found {} bot names from their UUIDs, {} are too long to find", found.size(), nameless.size());
     }
 
     /**
@@ -324,17 +375,41 @@ public class ProfileService
         return uuid.version() == 4;
     }
 
-    private String lookupLocal(UUID uuid)
+    private CachedProfile update(UUID uuid, UnaryOperator<CachedProfile> change)
     {
-        try
+        return cache.compute(uuid, (key, old) -> change.apply(old == null ? CachedProfile.EMPTY : old));
+    }
+
+    private void recordSeen(UUID uuid, boolean bot)
+    {
+        updateFlags(uuid, profile -> profile.withFlags(bot || profile.seenAsBot(), !bot || profile.seenAsPlayer()));
+    }
+
+    private void updateFlags(UUID uuid, UnaryOperator<CachedProfile> change)
+    {
+        CachedProfile before = cache.get(uuid);
+        if(!update(uuid, change).equals(before))
         {
-            return localNames.lookup(uuid).orElse(null);
+            markDirtySaveSoon();
         }
-        catch(RuntimeException e)
+    }
+
+    private void updateFromOnline(UUID uuid, OnlineProfile online, long now)
+    {
+        if(online.nameConfirmed())
         {
-            LOGGER.debug("Local name lookup for {} failed", uuid, e);
-            return null;
+            recordLocal(uuid, online.name(), SkinTextures.parse(online.textures()).orElse(null), now);
         }
+        else
+        {
+            addUnconfirmedName(uuid, online.name());
+        }
+    }
+
+    private void markDirtySaveSoon()
+    {
+        dirty = true;
+        saveSoon = true;
     }
 
     /** @param skin the skin from an online player's profile, or null if this source says nothing about it */
@@ -350,22 +425,21 @@ public class ProfileService
             return;
         }
 
-        cache.compute(uuid, (key, old) ->
+        update(uuid, profile ->
         {
-            CachedProfile updated = (old == null ? CachedProfile.EMPTY : old).withName(name, now, Status.FOUND);
+            CachedProfile updated = profile.withName(name, now, Status.FOUND);
             return skin == null ? updated : updated.withSkin(skin, now);
         });
         dirty = true;
-        notifySkin(skin);
     }
 
-    private void notifySkin(SkinTextures.Skin skin)
+    private void notifySkin(String hash)
     {
-        if(skin != null && skin.hash() != null)
+        if(hash != null)
         {
             try
             {
-                skinListener.accept(skin.hash());
+                skinListener.accept(hash);
             }
             catch(RuntimeException e)
             {
@@ -394,11 +468,20 @@ public class ProfileService
         worker = new Thread(this::runWorker, "stats-explorer-profiles");
         worker.setDaemon(true);
         worker.start();
+
+        // Its own thread, so a slow or hanging API request does not hold up saving.
+        saver = Executors.newSingleThreadScheduledExecutor(Thread.ofPlatform().daemon().name("stats-explorer-save").factory());
+        saver.scheduleWithFixedDelay(this::saveIfDue, SAVE_CHECK_MS, SAVE_CHECK_MS, TimeUnit.MILLISECONDS);
     }
 
     public synchronized void stop()
     {
         running = false;
+        if(saver != null)
+        {
+            saver.shutdown(); // not shutdownNow: interrupting a save would break it
+            saver = null;
+        }
         if(worker != null)
         {
             worker.interrupt();
@@ -418,25 +501,29 @@ public class ProfileService
         }
     }
 
+    /** Saves if who is a bot changed, or if anything changed and the last save is long enough ago. */
+    synchronized void saveIfDue()
+    {
+        try
+        {
+            if(dirty && (saveSoon || clock.getAsLong() >= nextSave))
+            {
+                save();
+            }
+        }
+        catch(RuntimeException e)
+        {
+            LOGGER.error("Saving player profiles failed", e); // an exception would end the timer
+        }
+    }
+
     private void runWorker()
     {
-        long nextSave = clock.getAsLong() + SAVE_INTERVAL_MS;
         try
         {
             while(running)
             {
-                UUID uuid = queue.poll(5, TimeUnit.SECONDS);
-
-                if(dirty && clock.getAsLong() >= nextSave)
-                {
-                    save();
-                    nextSave = clock.getAsLong() + SAVE_INTERVAL_MS;
-                }
-                if(uuid == null)
-                {
-                    continue;
-                }
-
+                UUID uuid = queue.take();
                 boolean rateLimited = processLookup(uuid);
                 Thread.sleep(rateLimited ? RATE_LIMIT_PAUSE_MS : apiDelayMs);
             }
@@ -459,23 +546,21 @@ public class ProfileService
             {
                 case NicknameService.Found found ->
                 {
-                    cache.compute(uuid, (key, old) ->
+                    update(uuid, profile ->
                     {
-                        CachedProfile updated = (old == null ? CachedProfile.EMPTY : old).withName(found.name(), now, Status.FOUND);
+                        CachedProfile updated = profile.withName(found.name(), now, Status.FOUND);
                         // An unreadable textures property still counts as checked, so it is not asked again right away.
                         return found.skin() == null ? updated.withSkinChecked(now) : updated.withSkin(found.skin(), now);
                     });
                     retryAfter.remove(uuid);
                     dirty = true;
-                    notifySkin(found.skin());
+                    notifySkin(getSkin(uuid));
                 }
                 case NicknameService.NotFound _ ->
                 {
                     // Not a Mojang account (a bot using a made-up name, or a deleted account). The player and their
                     // stats stay; the last known name, if any, is kept as their label.
-                    cache.compute(uuid, (key, old) -> (old == null ? CachedProfile.EMPTY : old)
-                            .withName(old == null ? null : old.name(), now, Status.NOT_FOUND)
-                            .withSkinChecked(now));
+                    update(uuid, profile -> profile.withName(profile.name(), now, Status.NOT_FOUND).withSkinChecked(now));
                     retryAfter.remove(uuid);
                     dirty = true;
                 }
@@ -511,45 +596,68 @@ public class ProfileService
             CacheFile file = gson.fromJson(Files.readString(cacheFile, StandardCharsets.UTF_8), CacheFile.class);
             if(file == null || file.profiles() == null)
             {
-                return;
+                throw new JsonParseException("it has no profiles in it");
             }
+            boolean recheckNames = file.version() < CACHE_VERSION;
 
             for(Map.Entry<String, CachedProfile> entry : file.profiles().entrySet())
             {
                 try
                 {
                     CachedProfile profile = entry.getValue();
-                    if(profile != null && profile.status() != null)
+                    if(profile == null || profile.status() == null)
                     {
-                        cache.put(UUID.fromString(entry.getKey()), profile);
+                        throw new IllegalArgumentException("incomplete entry");
                     }
+                    cache.put(UUID.fromString(entry.getKey()),
+                            recheckNames ? profile.withName(profile.name(), 0, profile.status()) : profile);
                 }
                 catch(IllegalArgumentException e)
                 {
-                    // skip an entry with a broken UUID
+                    damaged = true; // skip the entry: it stays in the renamed file
                 }
             }
             LOGGER.info("Loaded {} cached player profiles", cache.size());
+            if(recheckNames)
+            {
+                markDirtySaveSoon();
+                LOGGER.info("The profile cache is from an older version: every name will be checked with the Mojang API once");
+            }
         }
-        catch(IOException | JsonParseException e)
+        catch(IOException | RuntimeException e)
         {
+            damaged = true;
             LOGGER.warn("Could not read {}, starting with an empty profile cache: {}", cacheFile, e.toString());
+        }
+        if(damaged)
+        {
+            LOGGER.warn("{} is damaged. It will be renamed rather than overwritten, as it may hold bot marks", cacheFile);
         }
     }
 
     public synchronized void save()
     {
         dirty = false;
+        saveSoon = false;
+        nextSave = clock.getAsLong() + SAVE_INTERVAL_MS;
         Map<String, CachedProfile> profiles = new TreeMap<>();
         cache.forEach((uuid, profile) -> profiles.put(uuid.toString(), profile));
 
         try
         {
-            AtomicFiles.writeString(cacheFile, gson.toJson(new CacheFile(1, profiles)), false);
+            if(damaged && Files.exists(cacheFile))
+            {
+                Path copy = cacheFile.resolveSibling(cacheFile.getFileName() + ".damaged-" + clock.getAsLong());
+                Files.move(cacheFile, copy); // if this fails, nothing is written and it is tried again later
+                LOGGER.warn("Kept the damaged profile cache as {}", copy);
+            }
+            damaged = false;
+            AtomicFiles.writeString(cacheFile, gson.toJson(new CacheFile(CACHE_VERSION, profiles)), false);
         }
         catch(IOException e)
         {
             dirty = true;
+            nextSave = clock.getAsLong() + SAVE_RETRY_MS;
             LOGGER.warn("Could not save {}: {}", cacheFile, e.toString());
         }
     }

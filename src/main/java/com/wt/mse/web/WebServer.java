@@ -26,6 +26,7 @@ import javax.net.ssl.SSLContext;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InterruptedIOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.URLDecoder;
@@ -36,15 +37,15 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
+import java.util.regex.Pattern;
 import java.util.zip.GZIPOutputStream;
 
 /**
- * Serves the stats page and its JSON API on its own port, from a small pool of background threads.
+ * Serves the stats page and its JSON API on its own port. Every request has its own virtual thread and a time limit
+ * (see {@link RequestExecutor}); only a few at a time may do CPU-heavy work, to leave the cores to the game.
  *
  * <p>The page's files (HTML, JS, CSS) are public; every {@code /api/} endpoint except session, login and logout
  * requires a valid session while a password is set.
@@ -56,7 +57,12 @@ public class WebServer
     private static final String SESSION_COOKIE = "mse_session";
     private static final int MAX_BODY_BYTES = 4096;
     private static final long SNAPSHOT_WAIT_MS = 5_000;
+    private static final int MAX_REQUESTS = 256;
+    private static final int MAX_BUSY_REQUESTS = 4;
     private static final int GZIP_MIN_BYTES = 1024;
+    private static final String JSON_TYPE = "application/json; charset=utf-8";
+    /** Some proxies (IIS) add the visitor's port, which differs on every connection. */
+    private static final Pattern ADDRESS_WITH_PORT = Pattern.compile("^\\[(.+)]:\\d+$|^([^:]+):\\d+$");
     private static final String HEADS_PATH = "/heads/";
     private static final String CONTENT_SECURITY_POLICY = "default-src 'none'; script-src 'self'; style-src 'self'; "
             + "img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
@@ -75,7 +81,9 @@ public class WebServer
     private final Map<String, StaticFile> staticFiles = new HashMap<>();
 
     private HttpServer server;
-    private ExecutorService executor;
+    private final Semaphore cpuSlots = new Semaphore(MAX_BUSY_REQUESTS);
+    private final long snapshotWaitMs;
+    private RequestExecutor executor;
 
     public WebServer(ModConfig config, SSLContext sslContext, StatsRepository stats, ProfileService profiles,
                      SkinService skins, AuthService auth, StatPresentationService presentation, long sessionLifetimeSeconds)
@@ -88,6 +96,8 @@ public class WebServer
         this.auth = auth;
         this.presentation = presentation;
         this.sessionLifetimeSeconds = sessionLifetimeSeconds;
+        // Give up waiting for a lagging server early enough to still send the previous stats before the timeout.
+        this.snapshotWaitMs = Math.min(SNAPSHOT_WAIT_MS, TimeUnit.SECONDS.toMillis(config.requestTimeoutSeconds()) * 3 / 4);
     }
 
     public void start() throws IOException
@@ -112,15 +122,17 @@ public class WebServer
             server = HttpServer.create(address, 0);
         }
 
-        AtomicInteger threadNumber = new AtomicInteger();
-        executor = Executors.newFixedThreadPool(4, runnable ->
-        {
-            Thread thread = new Thread(runnable, "stats-explorer-web-" + threadNumber.incrementAndGet());
-            thread.setDaemon(true);
-            return thread;
-        });
+        executor = new RequestExecutor(TimeUnit.SECONDS.toMillis(config.requestTimeoutSeconds()), MAX_REQUESTS);
         server.setExecutor(executor);
-        server.createContext("/", this::handle);
+        server.createContext("/", exchange ->
+        {
+            handle(exchange);
+            if(Thread.currentThread().isInterrupted())
+            {
+                // The JDK forgets a connection that broke only if the handler throws; otherwise it keeps it forever.
+                throw new InterruptedIOException("Request timed out");
+            }
+        });
         server.start();
 
         LOGGER.info("Stats Explorer page available at {}://{}:{}/", isHttps() ? "https" : "http",
@@ -136,15 +148,7 @@ public class WebServer
         }
         if(executor != null)
         {
-            executor.shutdownNow();
-            try
-            {
-                executor.awaitTermination(2, TimeUnit.SECONDS);
-            }
-            catch(InterruptedException e)
-            {
-                Thread.currentThread().interrupt();
-            }
+            executor.shutdown();
             executor = null;
         }
     }
@@ -162,9 +166,9 @@ public class WebServer
 
     // ---- routing ----
 
-    private void handle(HttpExchange exchange)
+    private void handle(HttpExchange exchange) throws IOException
     {
-        try(exchange)
+        try
         {
             String path = exchange.getRequestURI().getPath();
             String method = exchange.getRequestMethod();
@@ -189,6 +193,7 @@ public class WebServer
                 case "/api/session" -> { if(requireMethod(exchange, method, "GET")) handleSession(exchange); }
                 case "/api/login" -> { if(requireMethod(exchange, method, "POST")) handleLogin(exchange); }
                 case "/api/logout" -> { if(requireMethod(exchange, method, "POST")) handleLogout(exchange); }
+                // Not "/api/stat": ad blockers' tracker lists (EasyPrivacy) block any URL containing "/api/stat?".
                 case "/api/category", "/api/ranking" ->
                 {
                     if(requireMethod(exchange, method, "GET") && requireSession(exchange))
@@ -210,6 +215,12 @@ public class WebServer
                 }
             }
         }
+        catch(IOException e)
+        {
+            // Timed out, or the visitor went away. Nothing to report, and the JDK closes the connection on a throw.
+            LOGGER.debug("Connection lost while handling {}: {}", exchange.getRequestURI().getPath(), e.toString());
+            throw e;
+        }
         catch(Exception e)
         {
             LOGGER.error("Error while handling {}", exchange.getRequestURI().getPath(), e);
@@ -221,6 +232,10 @@ public class WebServer
             {
                 // the response may already have started; nothing more to do
             }
+        }
+        finally
+        {
+            exchange.close(); // not try(exchange): that closes before the catch can send the 500
         }
     }
 
@@ -331,7 +346,7 @@ public class WebServer
 
     private void handleData(HttpExchange exchange, String path) throws IOException
     {
-        StatsRepository.Snapshot snapshot = stats.awaitFresh(SNAPSHOT_WAIT_MS);
+        StatsRepository.Snapshot snapshot = stats.awaitFresh(snapshotWaitMs);
         if(snapshot == null)
         {
             setRetryAfter(exchange, 2000);
@@ -340,6 +355,32 @@ public class WebServer
         }
 
         Map<String, String> query = parseQuery(exchange.getRequestURI().getRawQuery());
+        String category = query.get(path.equals("/api/category") ? "name" : "category");
+        String stat = query.get("key");
+        boolean ranking = path.equals("/api/ranking");
+        if(category == null || !Player.isCategory(category)
+                || (ranking && (stat == null || stat.isEmpty() || stat.length() > 256)))
+        {
+            sendError(exchange, 400, ranking ? "Unknown category or statistic" : "Unknown category");
+            return;
+        }
+
+        byte[] json;
+        acquireCpuSlot();
+        try
+        {
+            json = dataJson(snapshot, ranking, category, stat, query);
+        }
+        finally
+        {
+            cpuSlots.release();
+        }
+        send(exchange, 200, JSON_TYPE, json, "no-store"); // not while holding a slot: the visitor may read slowly
+    }
+
+    private byte[] dataJson(StatsRepository.Snapshot snapshot, boolean ranking, String category, String stat,
+                            Map<String, String> query)
+    {
         boolean includeBots = !"0".equals(query.get("bots"));
 
         // With bots hidden they are left out before anything is computed, so records and totals are players-only.
@@ -359,7 +400,7 @@ public class WebServer
             }
         }
         Function<UUID, StatPresentationService.PlayerInfo> info = uuid -> new StatPresentationService.PlayerInfo(
-                profiles.getName(uuid), profiles.kind(uuid), readySkin(profiles.getSkin(uuid)));
+                profiles.getName(uuid), profiles.kind(uuid), headFor(uuid));
 
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("updated", snapshot.createdAt());
@@ -367,41 +408,41 @@ public class WebServer
         body.put("bots", botCount);
         body.put("online", snapshot.online().size());
 
-        switch(path)
+        if(ranking)
         {
-            case "/api/category" ->
-            {
-                String category = query.get("name");
-                if(category == null || !Player.isCategory(category))
-                {
-                    sendError(exchange, 400, "Unknown category");
-                    return;
-                }
-                body.put("category", category);
-                body.put("rows", presentation.generateData(category, players, info));
-            }
-            // Not "/api/stat": ad blockers' tracker lists (EasyPrivacy) block any URL containing "/api/stat?".
-            case "/api/ranking" ->
-            {
-                String category = query.get("category");
-                String stat = query.get("key");
-                if(category == null || !Player.isCategory(category) || stat == null || stat.isEmpty() || stat.length() > 256)
-                {
-                    sendError(exchange, 400, "Unknown category or statistic");
-                    return;
-                }
-                body.put("view", presentation.getPlayerData(category, stat, players, info));
-                body.put("onlinePlayers", snapshot.online().stream().map(Object::toString).toList());
-            }
-            default -> throw new IllegalStateException(path);
+            body.put("view", presentation.getPlayerData(category, stat, players, info));
+            body.put("onlinePlayers", snapshot.online().stream().map(Object::toString).toList());
+        }
+        else
+        {
+            body.put("category", category);
+            body.put("rows", presentation.generateData(category, players, info));
         }
 
-        sendJson(exchange, 200, body);
+        return gson.toJson(body).getBytes(StandardCharsets.UTF_8);
     }
 
-    /** The skin hash if its head image can be served right now, otherwise null (and it starts downloading). */
-    private String readySkin(String hash)
+    private void acquireCpuSlot() throws InterruptedIOException
     {
+        try
+        {
+            cpuSlots.acquire();
+        }
+        catch(InterruptedException e)
+        {
+            Thread.currentThread().interrupt();
+            throw new InterruptedIOException("Timed out waiting for a free CPU slot");
+        }
+    }
+
+    /** The hash of the player's skin, or of the classic Steve if they have none. Null until that head is loaded. */
+    private String headFor(UUID uuid)
+    {
+        String hash = profiles.getSkin(uuid);
+        if(hash == null && profiles.hasNoSkin(uuid))
+        {
+            hash = SkinService.CLASSIC_STEVE;
+        }
         return hash != null && skins.head(hash) != null ? hash : null;
     }
 
@@ -467,15 +508,16 @@ public class WebServer
     {
         if(config.trustProxy())
         {
-            // The proxy appends the address it saw to the end of the header; earlier entries could be forged.
-            String forwardedFor = exchange.getRequestHeaders().getFirst("X-Forwarded-For");
-            if(forwardedFor != null)
+            // The proxy adds the address it saw last: at the end of the line (nginx) or as a line of its own (HAProxy).
+            // Everything before that comes from the visitor and can be forged.
+            List<String> lines = exchange.getRequestHeaders().get("X-Forwarded-For");
+            if(lines != null)
             {
-                String[] parts = forwardedFor.split(",");
-                String last = parts[parts.length - 1].strip();
+                String line = lines.getLast();
+                String last = line.substring(line.lastIndexOf(',') + 1).strip();
                 if(!last.isEmpty())
                 {
-                    return last;
+                    return ADDRESS_WITH_PORT.matcher(last).replaceFirst("$1$2");
                 }
             }
         }
@@ -526,7 +568,7 @@ public class WebServer
 
     private void sendJson(HttpExchange exchange, int status, Object body) throws IOException
     {
-        send(exchange, status, "application/json; charset=utf-8", gson.toJson(body).getBytes(StandardCharsets.UTF_8), "no-store");
+        send(exchange, status, JSON_TYPE, gson.toJson(body).getBytes(StandardCharsets.UTF_8), "no-store");
     }
 
     private void send(HttpExchange exchange, int status, String contentType, byte[] body, String cacheControl) throws IOException
@@ -541,7 +583,15 @@ public class WebServer
 
         if(body.length >= GZIP_MIN_BYTES && acceptsGzip(exchange) && !contentType.startsWith("image/"))
         {
-            body = gzip(body);
+            acquireCpuSlot();
+            try
+            {
+                body = gzip(body);
+            }
+            finally
+            {
+                cpuSlots.release();
+            }
             headers.set("Content-Encoding", "gzip");
             headers.set("Vary", "Accept-Encoding");
         }
