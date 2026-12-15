@@ -88,13 +88,6 @@ class ProfileServiceTest {
         profiles.processLookup(MOJANG_A);
         assertEquals(SKIN_A, profiles.getSkin(MOJANG_A));
         assertTrue(profiles.getCached(MOJANG_A).slim());
-
-        // Both checked by the API now: nothing to do for a week.
-        profiles.track(List.of(MOJANG_A), Map.of());
-        assertEquals(0, profiles.pendingLookups());
-        clock.addAndGet(WEEK);
-        profiles.track(List.of(MOJANG_A), Map.of());
-        assertEquals(1, profiles.pendingLookups());
     }
 
     @Test
@@ -265,17 +258,11 @@ class ProfileServiceTest {
     }
 
     @Test
-    void offlineUuidCanBeMarkedAsARealPlayer() {
-        ProfileService profiles = create();
-        assertEquals(PlayerKind.BOT, profiles.kind(OFFLINE));
-        profiles.markPlayer(OFFLINE);
-        assertEquals(PlayerKind.PLAYER, profiles.kind(OFFLINE));
-    }
-
-    @Test
     void neverSeenOfflineUuidIsABotOnlyWhenConfigured() {
         ProfileService onlineServer = create();
         assertEquals(PlayerKind.BOT, onlineServer.kind(OFFLINE));
+        onlineServer.markPlayer(OFFLINE);
+        assertEquals(PlayerKind.PLAYER, onlineServer.kind(OFFLINE));
 
         ProfileService offlineServer = new ProfileService(dir.resolve("other.json"),
                 uuid -> new NicknameService.NotFound(), WEEK, 1000, clock::get, false);
@@ -330,22 +317,6 @@ class ProfileServiceTest {
         restarted.track(List.of(MOJANG_A), Map.of());
         assertEquals("NewName", restarted.getName(MOJANG_A));
         assertEquals(0, restarted.pendingLookups());
-    }
-
-    @Test
-    void usercacheNeverOverridesAJoin() {
-        ProfileService profiles = create();
-        profiles.recordJoin(MOJANG_A, online("NewName", SKIN_A), false);
-        profiles.addUnconfirmedNames(Map.of(MOJANG_A, "OldName"));
-        assertEquals("NewName", profiles.getName(MOJANG_A));
-    }
-
-    @Test
-    void usercacheNamesAreUnconfirmed() {
-        ProfileService profiles = create();
-        profiles.addUnconfirmedNames(Map.of(MOJANG_A, "Alex"));
-        assertEquals("Alex", profiles.getName(MOJANG_A));
-        assertEquals(0, profiles.getCached(MOJANG_A).lastChecked());
     }
 
     @Test

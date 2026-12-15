@@ -31,6 +31,7 @@ class ModConfigTest {
         assertEquals(3, config.requestTimeoutSeconds());
         assertFalse(config.httpsEnabled());
         assertTrue(config.httpWarnings());
+        assertFalse(config.allowEditing(), "the page is read-only unless an admin says otherwise");
         assertTrue(config.offlineUuidsAreBots(true));   // auto follows online-mode
         assertFalse(config.offlineUuidsAreBots(false));
     }
@@ -51,11 +52,13 @@ class ModConfigTest {
         properties.setProperty("https.enabled", "true");
         properties.setProperty("web.bind-address", " 127.0.0.1 ");
         properties.setProperty("web.http-warnings", "false");
+        properties.setProperty("web.allow-editing", "true");
         properties.setProperty("web.request-timeout-seconds", "15");
 
         ModConfig config = ModConfig.fromProperties(properties);
         assertEquals(9000, config.port());
         assertFalse(config.httpWarnings());
+        assertTrue(config.allowEditing());
         assertTrue(config.httpsEnabled());
         assertEquals("127.0.0.1", config.bindAddress());
         assertEquals(15, config.requestTimeoutSeconds());

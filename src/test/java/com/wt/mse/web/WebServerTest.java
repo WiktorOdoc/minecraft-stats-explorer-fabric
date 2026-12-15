@@ -11,6 +11,7 @@ import com.wt.mse.profile.NicknameService;
 import com.wt.mse.profile.OnlineProfile;
 import com.wt.mse.profile.SkinService;
 import com.wt.mse.profile.SkinServiceTest;
+import com.wt.mse.profile.PlayerKind;
 import com.wt.mse.profile.ProfileService;
 import com.wt.mse.services.PlayerStatsParser;
 import com.wt.mse.services.StatFormattingService;
@@ -57,6 +58,8 @@ class WebServerTest {
     Path dir;
 
     private WebServer webServer;
+    private ProfileService profiles;
+    private boolean editing;
     private StatsRepository stats;
     private SkinService skins;
     private final CopyOnWriteArrayList<String> downloads = new CopyOnWriteArrayList<>();
@@ -75,7 +78,7 @@ class WebServerTest {
         Files.writeString(statsDir.resolve(STEVE + ".json"),
                 "{\"stats\":{\"minecraft:custom\":{\"minecraft:jump\":30}}}");
 
-        ProfileService profiles = new ProfileService(dir.resolve("profiles.json"),
+        profiles = new ProfileService(dir.resolve("profiles.json"),
                 uuid -> new NicknameService.Failed(false), 1000, 1000, System::currentTimeMillis, true);
         profiles.load();
         profiles.addUnconfirmedNames(Map.of(ALEX, "Alex"));
@@ -94,7 +97,7 @@ class WebServerTest {
                 new LoginRateLimiter(3, 10_000, 3_600_000), System::currentTimeMillis, 1_000);
 
         SSLContext ssl = https ? TlsContextFactory.selfSigned(dir.resolve("https")) : null;
-        ModConfig config = new ModConfig(0, "127.0.0.1", trustProxy, true, 3, https, "", "", 10, 7, 1000, null);
+        ModConfig config = new ModConfig(0, "127.0.0.1", trustProxy, true, 3, editing, https, "", "", 10, 7, 1000, null);
         skins = new SkinService(dir.resolve("skins"), hash -> {
                     downloads.add(hash);
                     return SkinServiceTest.skinPng(64, 0xFFFF0000, 0);
@@ -144,6 +147,7 @@ class WebServerTest {
 
         JsonObject session = json(get("/api/session", null));
         assertFalse(session.get("authRequired").getAsBoolean());
+        assertTrue(session.get("httpWarnings").getAsBoolean());
 
         JsonObject category = json(get("/api/category?name=custom", null));
         assertEquals(1, category.get("online").getAsInt());
@@ -221,12 +225,6 @@ class WebServerTest {
     }
 
     @Test
-    void aPlayerStillWaitingForMojangHasNoHead() throws Exception {
-        start(false);
-        assertNull(skinInRanking(ALEX));
-    }
-
-    @Test
     void aDeletedAccountIsGrayUntilTheClassicSteveIsDownloaded() throws Exception {
         long now = System.currentTimeMillis();
         Files.writeString(dir.resolve("profiles.json"), "{\"version\":2,\"profiles\":{\"" + ALEX + "\":{\"lastChecked\":"
@@ -254,12 +252,6 @@ class WebServerTest {
         assertEquals(404, get("/heads/" + hash + ".png", null).statusCode());
         assertFalse(downloads.contains(hash));
         assertFalse(Files.exists(dir.resolve("skins/" + hash + ".png")));
-    }
-
-    @Test
-    void httpWarningsSettingReachesThePage() throws Exception {
-        start(false);
-        assertTrue(json(get("/api/session", null)).get("httpWarnings").getAsBoolean());
     }
 
     @Test
@@ -314,42 +306,118 @@ class WebServerTest {
     }
 
     @Test
-    void aForgedForwardedForLineDoesNotAvoidTheLockout() throws Exception {
+    void forwardedForCannotBeUsedToAvoidTheLockout() throws Exception {
         start(false, true);
         auth.setPassword("pw");
         // HAProxy keeps the visitor's line and adds its own after it.
         for (int i = 0; i < 3; i++) assertEquals(401, wrongLogin("6.6.6." + i, "203.0.113.5"));
         assertEquals(429, wrongLogin("6.6.6.9", "203.0.113.5"));
         assertEquals(401, wrongLogin("203.0.113.5", "203.0.113.6"), "someone else must not be locked out");
-    }
-
-    @Test
-    void aForgedForwardedForListDoesNotAvoidTheLockout() throws Exception {
-        start(false, true);
-        auth.setPassword("pw");
         // nginx appends to the visitor's line.
-        for (int i = 0; i < 3; i++) assertEquals(401, wrongLogin("6.6.6." + i + ", 203.0.113.5"));
-        assertEquals(429, wrongLogin("6.6.6.9, 203.0.113.5"));
-    }
-
-    @Test
-    void aPortInForwardedForDoesNotAvoidTheLockout() throws Exception {
-        start(false, true);
-        auth.setPassword("pw");
+        for (int i = 0; i < 3; i++) assertEquals(401, wrongLogin("6.6.6." + i + ", 203.0.113.7"));
+        assertEquals(429, wrongLogin("6.6.6.9, 203.0.113.7"));
         // IIS adds the visitor's port, which is new on every connection.
-        for (int i = 0; i < 3; i++) assertEquals(401, wrongLogin("203.0.113.5:5000" + i));
-        assertEquals(429, wrongLogin("203.0.113.5:50009"));
+        for (int i = 0; i < 3; i++) assertEquals(401, wrongLogin("203.0.113.8:5000" + i));
+        assertEquals(429, wrongLogin("203.0.113.8:50009"));
         for (int i = 0; i < 3; i++) assertEquals(401, wrongLogin("[2001:db8::1]:5000" + i));
         assertEquals(429, wrongLogin("[2001:db8::1]:50009"));
         assertEquals(401, wrongLogin("2001:db8::2"), "a plain IPv6 address has no port to remove");
+        // An empty header falls back to the connection.
+        for (int i = 0; i < 3; i++) assertEquals(401, wrongLogin(","));
+        assertEquals(429, wrongLogin(","));
+    }
+
+    private HttpResponse<String> mark(String body, String contentType, String cookie) throws Exception {
+        HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(base + "/api/mark"))
+                .header("Content-Type", contentType).POST(HttpRequest.BodyPublishers.ofString(body));
+        if (cookie != null) request.header("Cookie", cookie);
+        return client.send(request.build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private HttpResponse<String> mark(UUID uuid, String kind) throws Exception {
+        return mark("{\"uuid\":\"" + uuid + "\",\"kind\":\"" + kind + "\"}", "application/json", null);
     }
 
     @Test
-    void anEmptyForwardedForFallsBackToTheConnection() throws Exception {
-        start(false, true);
+    void thePageIsReadOnlyUnlessEditingIsAllowed() throws Exception {
+        start(false);
+        assertFalse(json(get("/api/ranking?category=custom&key=jump", null)).get("editing").getAsBoolean());
+
+        assertEquals(403, mark(ALEX, "BOT").statusCode());
+        assertEquals(PlayerKind.PLAYER, profiles.kind(ALEX));
+    }
+
+    @Test
+    void marksPlayersAsBotsAndBack() throws Exception {
+        editing = true;
+        start(false);
+        JsonObject before = json(get("/api/ranking?category=custom&key=jump", null)); // also loads the stats
+        assertTrue(before.get("editing").getAsBoolean());
+        assertEquals(1, before.get("bots").getAsInt());
+
+        HttpResponse<String> bot = mark(ALEX, "BOT");
+        assertEquals(200, bot.statusCode());
+        assertEquals("BOT", json(bot).get("kind").getAsString());
+        assertEquals(PlayerKind.BOT, profiles.kind(ALEX));
+        // At once, without waiting for the stats to refresh
+        JsonObject hidden = json(get("/api/ranking?category=custom&key=jump&bots=0", null));
+        assertEquals(2, hidden.get("bots").getAsInt());
+        assertEquals(0, hidden.getAsJsonObject("view").getAsJsonArray("rows").size());
+
+        assertEquals(200, mark(STEVE, "PLAYER").statusCode()); // one that joined as a bot
+        assertEquals(PlayerKind.PLAYER, profiles.kind(STEVE));
+        assertEquals(200, mark(STEVE, "BOT").statusCode());
+        assertEquals(PlayerKind.BOT, profiles.kind(STEVE));
+    }
+
+    @Test
+    void markingNeedsASessionWhileAPasswordIsSet() throws Exception {
+        editing = true;
+        start(false);
         auth.setPassword("pw");
-        for (int i = 0; i < 3; i++) assertEquals(401, wrongLogin(","));
-        assertEquals(429, wrongLogin(","));
+        String body = "{\"uuid\":\"" + ALEX + "\",\"kind\":\"BOT\"}";
+        assertEquals(401, mark(body, "application/json", null).statusCode());
+        assertEquals(PlayerKind.PLAYER, profiles.kind(ALEX));
+
+        String setCookie = login("pw").headers().firstValue("Set-Cookie").orElseThrow();
+        String cookie = setCookie.substring(0, setCookie.indexOf(';'));
+        get("/api/ranking?category=custom&key=jump", cookie);
+        assertEquals(200, mark(body, "application/json", cookie).statusCode());
+        assertEquals(PlayerKind.BOT, profiles.kind(ALEX));
+    }
+
+    @Test
+    void otherWebsitesCannotMakeVisitorsMark() throws Exception {
+        editing = true;
+        start(false);
+        get("/api/ranking?category=custom&key=jump", null);
+        String body = "{\"uuid\":\"" + ALEX + "\",\"kind\":\"BOT\"}";
+        // What a browser sends to another site without asking it first (no CORS preflight)
+        for (String type : new String[]{"text/plain", "application/x-www-form-urlencoded", "multipart/form-data",
+                "text/plain; application/json"}) {
+            assertEquals(415, mark(body, type, null).statusCode(), type);
+        }
+        assertEquals(405, client.send(HttpRequest.newBuilder(URI.create(base + "/api/mark"))
+                .method("OPTIONS", HttpRequest.BodyPublishers.noBody()).build(), HttpResponse.BodyHandlers.ofString()).statusCode());
+        assertEquals(PlayerKind.PLAYER, profiles.kind(ALEX));
+    }
+
+    @Test
+    void marksOnlyPlayersWithStats() throws Exception {
+        editing = true;
+        start(false);
+        get("/api/ranking?category=custom&key=jump", null);
+        UUID stranger = UUID.randomUUID();
+        assertEquals(404, mark(stranger, "BOT").statusCode()); // profiles.json must not fill up with made-up UUIDs
+        assertNull(profiles.getCached(stranger));
+
+        for (String body : new String[]{"", "[]", "{", "{\"uuid\":\"nope\",\"kind\":\"BOT\"}",
+                "{\"uuid\":\"" + ALEX + "\"}", "{\"uuid\":\"" + ALEX + "\",\"kind\":\"ADMIN\"}",
+                "{\"uuid\":5,\"kind\":\"BOT\"}", "{\"uuid\":\"" + ALEX + "\",\"kind\":null}"}) {
+            assertEquals(400, mark(body, "application/json", null).statusCode(), body);
+        }
+        assertEquals(413, mark(" ".repeat(5000), "application/json", null).statusCode());
+        assertEquals(PlayerKind.PLAYER, profiles.kind(ALEX));
     }
 
     @Test

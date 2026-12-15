@@ -22,6 +22,7 @@ public record ModConfig(
         boolean trustProxy,
         boolean httpWarnings,
         int requestTimeoutSeconds,
+        boolean allowEditing,
         boolean httpsEnabled,
         String httpsCertificate,
         String httpsPrivateKey,
@@ -53,6 +54,10 @@ public record ModConfig(
             # block the page. That includes waiting for a lagging server and sending the response: raise it if
             # visitors with slow connections get "Connection lost".
             web.request-timeout-seconds=3
+            # Allow marking players as bots or players on the page: hold left Shift over a player in a statistic's
+            # ranking. Everyone who can open the page can then do it, so without a password that is everyone.
+            # Set back to false to make the page read-only again.
+            web.allow-editing=false
 
             # ---- HTTPS ----
             # Encrypts the connection, so the password and the session cookie cannot be read on the way.
@@ -165,6 +170,7 @@ public record ModConfig(
                 booleanValue(p, "web.trust-proxy", false),
                 booleanValue(p, "web.http-warnings", true),
                 intValue(p, "web.request-timeout-seconds", 3, 1, 300),
+                booleanValue(p, "web.allow-editing", false),
                 booleanValue(p, "https.enabled", false),
                 p.getProperty("https.certificate", "").strip(),
                 p.getProperty("https.private-key", "").strip(),

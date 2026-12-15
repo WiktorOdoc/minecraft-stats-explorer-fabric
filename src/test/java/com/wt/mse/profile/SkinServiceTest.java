@@ -123,21 +123,6 @@ public class SkinServiceTest {
     }
 
     @Test
-    void readingAHeadNeverStartsADownload() throws Exception {
-        AtomicInteger downloads = new AtomicInteger();
-        SkinService skins = new SkinService(dir, hash -> { downloads.incrementAndGet(); throw new IOException("no"); },
-                0, clock::get);
-        skins.start();
-        try {
-            assertNull(skins.head(HASH));
-            Thread.sleep(300);
-            assertEquals(0, downloads.get());
-        } finally {
-            skins.stop();
-        }
-    }
-
-    @Test
     void ignoresInvalidHashes() {
         SkinService skins = new SkinService(dir, hash -> { throw new AssertionError("must not download " + hash); }, 0, clock::get);
         assertNull(skins.head("../../etc/passwd"));

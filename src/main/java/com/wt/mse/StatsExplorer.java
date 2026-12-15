@@ -115,6 +115,11 @@ public class StatsExplorer implements ModInitializer
             WebServer webServer = passwordReadable ? startWebServer(config, configDirectory, stats, profiles, skins, auth) : null;
             runtime = new ExplorerRuntime(config, stats, profiles, skins, auth, webServer);
 
+            if(webServer != null && config.allowEditing() && !passwords.isSet())
+            {
+                LOGGER.warn("web.allow-editing is on and no password is set: everyone who can open the page can mark "
+                        + "players as bots. Set a password with /mse setpassword, or turn editing off when you are done.");
+            }
             if(webServer != null && passwords.isSet() && runtime.shouldWarnInsecure())
             {
                 LOGGER.warn("A password is set but HTTPS is off: the password and session cookie are sent unencrypted. "

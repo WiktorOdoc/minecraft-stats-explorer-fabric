@@ -21,14 +21,7 @@ const CATEGORY_COLUMNS = [
 const STAT_COLUMNS = [
     {
         key: 'name', label: 'Player', type: 'text', value: row => displayName(row),
-        cell: row => {
-            const fragment = document.createDocumentFragment();
-            fragment.append(nameNode(row));
-            if (state.online.has(row.uuid)) {
-                fragment.append(h('span', { className: 'online-dot', title: 'Online now' }));
-            }
-            return fragment;
-        },
+        cell: row => playerCell(row),
     },
     { key: 'value', label: 'Value', type: 'num', value: row => row.value, cell: row => formatNumber(row.value) },
 ];
@@ -54,6 +47,9 @@ const state = {
     refreshTimer: null,
     retryTimer: null,
     lockTimer: null,
+    shiftHeld: false,  // left Shift, which shows the mark buttons
+    stale: false,      // the table needs a reload when Shift is released
+    lastMark: null,    // { uuid, time }
 };
 
 const el = id => document.getElementById(id);
@@ -72,6 +68,7 @@ function h(tag, props = {}, ...children) {
 }
 
 const REQUEST_TIMEOUT_MS = 15000;
+const DOUBLE_CLICK_MS = 500;
 
 async function api(path, options = {}) {
     const response = await fetch(path, {
@@ -110,6 +107,12 @@ async function init() {
         localStorage.setItem('mse-live', live.checked ? 'on' : 'off');
         if (live.checked) load(); else scheduleRefresh();
     });
+
+    document.addEventListener('keydown', event => { if (event.code === 'ShiftLeft') setShiftHeld(true); });
+    document.addEventListener('keyup', event => { if (event.code === 'ShiftLeft') setShiftHeld(false); });
+    // A release is not reported while another window has the focus.
+    document.addEventListener('pointermove', event => { if (!event.shiftKey) setShiftHeld(false); });
+    window.addEventListener('blur', () => setShiftHeld(false));
 
     window.addEventListener('hashchange', route);
     document.addEventListener('visibilitychange', () => {
@@ -232,6 +235,13 @@ async function load() {
     if (status !== 200) {
         state.data = null;
         el('content').replaceChildren(h('p', { className: 'message', text: body.error || `Error ${status}` }));
+        scheduleRefresh();
+        return;
+    }
+
+    if (isMarking()) {
+        // Rows must not move under the cursor while marking, or the click would hit someone else.
+        state.stale = true;
         scheduleRefresh();
         return;
     }
@@ -363,6 +373,7 @@ function fillTable(allRows) {
     const fragment = document.createDocumentFragment();
     for (const row of rows) {
         const tr = h('tr');
+        if (row.uuid) tr.dataset.uuid = row.uuid;
         for (const column of columns) {
             const td = h('td', {}, column.cell(row));
             if (column.type === 'num') td.classList.add('num');
@@ -391,6 +402,17 @@ function formatNumber(value) {
 /** A player's name, or their UUID while the name is not known. */
 function displayName(player) {
     return player.name || player.uuid;
+}
+
+function playerCell(row) {
+    const fragment = document.createDocumentFragment();
+    const player = nameNode(row);
+    if (canEdit()) player.append(markButton(row));
+    fragment.append(player);
+    if (state.online.has(row.uuid)) {
+        fragment.append(h('span', { className: 'online-dot', title: 'Online now' }));
+    }
+    return fragment;
 }
 
 /** Head, name and bot tag. The head always comes first and has a fixed size, so names line up. */
@@ -448,6 +470,84 @@ function botIcon() {
         svg.append(shape);
     }
     return svg;
+}
+
+// ---- marking bots and players: hold left Shift over a row ----
+
+function canEdit() {
+    return Boolean(state.data && state.data.editing);
+}
+
+function isMarking() {
+    return state.shiftHeld && canEdit();
+}
+
+function setShiftHeld(held) {
+    if (state.shiftHeld === held) return;
+    state.shiftHeld = held;
+    document.body.classList.toggle('marking', isMarking());
+    if (isMarking()) window.addEventListener('wheel', scrollWhileMarking, { passive: false });
+    else window.removeEventListener('wheel', scrollWhileMarking);
+    if (!held && state.stale) {
+        state.stale = false;
+        load();
+    }
+}
+
+// Browsers scroll sideways on Shift + wheel, which would make a long list impossible to go through.
+function scrollWhileMarking(event) {
+    if (event.ctrlKey) return; // zooming
+    event.preventDefault();
+    const unit = [1, 40, window.innerHeight][event.deltaMode]; // pixels, lines or pages
+    window.scrollBy(0, (event.deltaY || event.deltaX) * unit);
+}
+
+function markButton(row) {
+    const kind = row.kind === 'BOT' ? 'PLAYER' : 'BOT';
+    const button = h('button', {
+        type: 'button', className: 'mark', text: kind === 'BOT' ? 'Mark as bot' : 'Mark as player',
+    });
+    button.addEventListener('mousedown', event => event.preventDefault()); // Shift+click would select text
+    button.addEventListener('click', () => {
+        const last = state.lastMark;
+        // The second click of a double click would hit the new button and undo the first.
+        if (last && last.uuid === row.uuid && Date.now() - last.time < DOUBLE_CLICK_MS) return;
+        mark(row.uuid, kind, button);
+    });
+    return button;
+}
+
+async function mark(uuid, kind, button) {
+    button.disabled = true;
+    let result;
+    try {
+        result = await postJson('/api/mark', { uuid, kind });
+    } catch {
+        result = { status: 0, body: { error: 'Cannot reach the server' } };
+    }
+
+    const { status, body } = result;
+    if (status === 401) {
+        state.session.authenticated = false;
+        showLogin('Your session has expired. Please log in again.');
+        return;
+    }
+    if (status !== 200) {
+        button.disabled = false;
+        button.textContent = body.error || `Error ${status}`;
+        return;
+    }
+
+    state.lastMark = { uuid, time: Date.now() };
+    const row = state.data && state.data.view && state.data.view.rows.find(r => r.uuid === uuid);
+    if (row) {
+        Object.assign(row, { kind: body.kind, skin: body.skin });
+        // Only this cell: rebuilding the table would swallow a click that is under way on the next row.
+        const tr = state.tbody.querySelector(`tr[data-uuid="${uuid}"]`);
+        if (tr) tr.cells[0].replaceChildren(playerCell(row));
+    }
+    if (isMarking()) state.stale = true; // totals, records and hidden bots follow when Shift is released
+    else load();
 }
 
 // ---- login ----

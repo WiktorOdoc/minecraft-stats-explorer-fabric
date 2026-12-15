@@ -1,7 +1,6 @@
 package com.wt.mse.web;
 
 import com.google.gson.Gson;
-import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
@@ -36,6 +35,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
@@ -193,6 +193,13 @@ public class WebServer
                 case "/api/session" -> { if(requireMethod(exchange, method, "GET")) handleSession(exchange); }
                 case "/api/login" -> { if(requireMethod(exchange, method, "POST")) handleLogin(exchange); }
                 case "/api/logout" -> { if(requireMethod(exchange, method, "POST")) handleLogout(exchange); }
+                case "/api/mark" ->
+                {
+                    if(requireMethod(exchange, method, "POST") && requireSession(exchange))
+                    {
+                        handleMark(exchange);
+                    }
+                }
                 // Not "/api/stat": ad blockers' tracker lists (EasyPrivacy) block any URL containing "/api/stat?".
                 case "/api/category", "/api/ranking" ->
                 {
@@ -275,33 +282,12 @@ public class WebServer
 
     private void handleLogin(HttpExchange exchange) throws IOException
     {
-        String contentType = exchange.getRequestHeaders().getFirst("Content-Type");
-        if(contentType == null || !contentType.toLowerCase().startsWith("application/json"))
+        JsonObject request = readJson(exchange);
+        if(request == null)
         {
-            sendError(exchange, 415, "Expected application/json");
             return;
         }
-
-        byte[] raw = exchange.getRequestBody().readNBytes(MAX_BODY_BYTES + 1);
-        if(raw.length > MAX_BODY_BYTES)
-        {
-            sendError(exchange, 413, "Request too large");
-            return;
-        }
-
-        String password = null;
-        try
-        {
-            JsonElement json = JsonParser.parseString(new String(raw, StandardCharsets.UTF_8));
-            if(json instanceof JsonObject object && object.get("password") instanceof JsonPrimitive value && value.isString())
-            {
-                password = value.getAsString();
-            }
-        }
-        catch(JsonParseException e)
-        {
-            // handled below
-        }
+        String password = stringField(request, "password");
         if(password == null)
         {
             sendError(exchange, 400, "Expected {\"password\": \"...\"}");
@@ -340,6 +326,56 @@ public class WebServer
         auth.logout(sessionToken(exchange));
         exchange.getResponseHeaders().add("Set-Cookie", sessionCookie(exchange, "", 0));
         sendJson(exchange, 200, Map.of("authenticated", false));
+    }
+
+    // ---- editing ----
+
+    /** {@code {"uuid": "...", "kind": "BOT" or "PLAYER"}}, the same as /mse markbot and /mse markplayer. */
+    private void handleMark(HttpExchange exchange) throws IOException
+    {
+        if(!config.allowEditing())
+        {
+            sendError(exchange, 403, "Editing is turned off");
+            return;
+        }
+        JsonObject request = readJson(exchange);
+        if(request == null)
+        {
+            return;
+        }
+
+        UUID uuid;
+        PlayerKind kind;
+        try
+        {
+            uuid = UUID.fromString(Objects.requireNonNullElse(stringField(request, "uuid"), ""));
+            kind = PlayerKind.valueOf(Objects.requireNonNullElse(stringField(request, "kind"), ""));
+        }
+        catch(IllegalArgumentException e)
+        {
+            sendError(exchange, 400, "Expected a uuid, and BOT or PLAYER as kind");
+            return;
+        }
+
+        StatsRepository.Snapshot snapshot = stats.current();
+        if(snapshot == null || snapshot.players().stream().noneMatch(player -> player.getUUID().equals(uuid)))
+        {
+            sendError(exchange, 404, "No such player"); // or anyone could fill profiles.json with made-up UUIDs
+            return;
+        }
+
+        if(kind == PlayerKind.BOT)
+        {
+            profiles.markBot(uuid);
+        }
+        else
+        {
+            profiles.markPlayer(uuid);
+        }
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("kind", profiles.kind(uuid));
+        body.put("skin", headFor(uuid)); // a player without a skin gets Steve, a bot the robot
+        sendJson(exchange, 200, body);
     }
 
     // ---- data endpoints ----
@@ -410,6 +446,7 @@ public class WebServer
 
         if(ranking)
         {
+            body.put("editing", config.allowEditing()); // not in the session, so open pages notice a change
             body.put("view", presentation.getPlayerData(category, stat, players, info));
             body.put("onlinePlayers", snapshot.online().stream().map(Object::toString).toList());
         }
@@ -461,6 +498,45 @@ public class WebServer
     }
 
     // ---- helpers ----
+
+    /**
+     * The request's JSON object (empty if it is none), or null after sending an error. Insisting on application/json
+     * also keeps other websites out: browsers do not send that type to another site without asking it first.
+     */
+    private JsonObject readJson(HttpExchange exchange) throws IOException
+    {
+        String contentType = exchange.getRequestHeaders().getFirst("Content-Type");
+        if(contentType == null || !contentType.toLowerCase().startsWith("application/json"))
+        {
+            sendError(exchange, 415, "Expected application/json");
+            return null;
+        }
+
+        byte[] raw = exchange.getRequestBody().readNBytes(MAX_BODY_BYTES + 1);
+        if(raw.length > MAX_BODY_BYTES)
+        {
+            sendError(exchange, 413, "Request too large");
+            return null;
+        }
+
+        try
+        {
+            if(JsonParser.parseString(new String(raw, StandardCharsets.UTF_8)) instanceof JsonObject object)
+            {
+                return object;
+            }
+        }
+        catch(JsonParseException e)
+        {
+            // handled like a missing field
+        }
+        return new JsonObject();
+    }
+
+    private static String stringField(JsonObject object, String key)
+    {
+        return object.get(key) instanceof JsonPrimitive value && value.isString() ? value.getAsString() : null;
+    }
 
     private String sessionToken(HttpExchange exchange)
     {

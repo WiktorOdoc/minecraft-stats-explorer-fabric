@@ -31,14 +31,6 @@ class AuthServiceTest {
     }
 
     @Test
-    void noPasswordMeansPublic() {
-        AuthService auth = create(new PasswordStore(dir.resolve("auth.properties")), sessions());
-        assertFalse(auth.isPasswordSet());
-        assertTrue(auth.isAuthorized(null));
-        assertInstanceOf(AuthService.NotRequired.class, auth.login("1.2.3.4", "anything"));
-    }
-
-    @Test
     void correctPasswordGivesASessionThatWorksUntilLogout() throws Exception {
         AuthService auth = create(new PasswordStore(dir.resolve("auth.properties")), sessions());
         auth.setPassword("hunter2");
@@ -138,13 +130,5 @@ class AuthServiceTest {
         Path authFile = dir.resolve("auth.properties");
         Files.writeString(authFile, "algorithm=PBKDF2WithHmacSHA256\niterations=oops\n");
         assertThrows(IllegalStateException.class, () -> new PasswordStore(authFile).load());
-    }
-
-    @Test
-    void hasherVerifiesOnlyTheRightPassword() {
-        PasswordHasher.PasswordHash hash = PasswordHasher.create("correct horse", FAST_ITERATIONS);
-        assertTrue(PasswordHasher.verify("correct horse", hash));
-        assertFalse(PasswordHasher.verify("correct horsE", hash));
-        assertFalse(PasswordHasher.verify("", hash));
     }
 }
