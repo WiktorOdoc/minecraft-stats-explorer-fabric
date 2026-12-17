@@ -90,6 +90,6 @@ public class PasswordStore
         properties.store(writer, "Stats Explorer password hash. Managed by /mse setpassword; do not edit.");
         AtomicFiles.writeString(file, writer.toString(), true);
         hash = newHash;
-        LOGGER.debug("Password hash written to {}", file);
+        LOGGER.debug("[stats-explorer] Password hash written to {}", file);
     }
 }

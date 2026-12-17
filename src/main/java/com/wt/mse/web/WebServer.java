@@ -165,7 +165,7 @@ public class WebServer
         });
         server.start();
 
-        LOGGER.info("Stats Explorer page available at {}://{}:{}/", isHttps() ? "https" : "http",
+        LOGGER.info("[stats-explorer] Stats Explorer page available at {}://{}:{}/", isHttps() ? "https" : "http",
                 config.bindAddress().isEmpty() ? "<server-address>" : config.bindAddress(), config.port());
     }
 
@@ -230,6 +230,13 @@ public class WebServer
                         handleMark(exchange);
                     }
                 }
+                case "/api/ogname" ->
+                {
+                    if(requireMethod(exchange, method, "POST") && requireSession(exchange))
+                    {
+                        handleOgName(exchange);
+                    }
+                }
                 // Not "/api/stat": ad blockers' tracker lists (EasyPrivacy) block any URL containing "/api/stat?".
                 case "/api/category", "/api/ranking", "/api/players", "/api/player" ->
                 {
@@ -255,12 +262,12 @@ public class WebServer
         catch(IOException e)
         {
             // Timed out, or the visitor went away. Nothing to report, and the JDK closes the connection on a throw.
-            LOGGER.debug("Connection lost while handling {}: {}", exchange.getRequestURI().getPath(), e.toString());
+            LOGGER.debug("[stats-explorer] Connection lost while handling {}: {}", exchange.getRequestURI().getPath(), e.toString());
             throw e;
         }
         catch(Exception e)
         {
-            LOGGER.error("Error while handling {}", exchange.getRequestURI().getPath(), e);
+            LOGGER.error("[stats-explorer] Error while handling {}", exchange.getRequestURI().getPath(), e);
             try
             {
                 sendError(exchange, 500, "Internal server error");
@@ -408,6 +415,64 @@ public class WebServer
         sendJson(exchange, 200, body);
     }
 
+    /** Longest OG name accepted, in characters. Minecraft names have at most 16; this leaves room for notes. */
+    static final int MAX_OG_NAME = 32;
+
+    /** {@code {"uuid": "...", "name": "..."}}: sets the name the player was known by. An empty name removes it. */
+    private void handleOgName(HttpExchange exchange) throws IOException
+    {
+        if(!config.allowEditing())
+        {
+            sendError(exchange, 403, "Editing is turned off");
+            return;
+        }
+        JsonObject request = readJson(exchange);
+        if(request == null)
+        {
+            return;
+        }
+
+        String name = stringField(request, "name");
+        if(!isValidOgName(name))
+        {
+            sendError(exchange, 400, "Expected a name of at most " + MAX_OG_NAME + " letters, digits, symbols or spaces");
+            return;
+        }
+        StatsRepository.Snapshot snapshot = stats.current();
+        Player player = snapshot == null ? null : findPlayer(snapshot, stringField(request, "uuid"));
+        if(player == null)
+        {
+            sendError(exchange, 404, "No such player"); // or anyone could fill profiles.json with made-up UUIDs
+            return;
+        }
+
+        profiles.setOgName(player.getUUID(), name);
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("ogName", profiles.getOgName(player.getUUID())); // a JSON null when removed
+        sendJson(exchange, 200, body);
+    }
+
+    /**
+     * At most {@link #MAX_OG_NAME} characters once trimmed, and only visible ones and spaces: no line breaks or other
+     * control characters, no invisible formatting ones (zero-width spaces, right-to-left overrides that would flip the
+     * text around it), no private-use or unassigned ones and no broken surrogate pairs. Empty is allowed: it removes
+     * the name.
+     */
+    static boolean isValidOgName(String name)
+    {
+        if(name == null)
+        {
+            return false;
+        }
+        String trimmed = name.strip();
+        return trimmed.codePointCount(0, trimmed.length()) <= MAX_OG_NAME && name.codePoints().allMatch(c -> switch(Character.getType(c))
+        {
+            case Character.CONTROL, Character.FORMAT, Character.SURROGATE, Character.PRIVATE_USE, Character.UNASSIGNED,
+                 Character.LINE_SEPARATOR, Character.PARAGRAPH_SEPARATOR -> false;
+            default -> true;
+        });
+    }
+
     // ---- data endpoints ----
 
     private void handleData(HttpExchange exchange, String path) throws IOException
@@ -499,7 +564,7 @@ public class WebServer
             }
         }
         Function<UUID, StatPresentationService.PlayerInfo> info = uuid -> new StatPresentationService.PlayerInfo(
-                profiles.getName(uuid), profiles.kind(uuid), headFor(uuid));
+                profiles.getName(uuid), profiles.kind(uuid), headFor(uuid), profiles.getOgName(uuid));
 
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("updated", snapshot.createdAt());
@@ -520,10 +585,19 @@ public class WebServer
             case "/api/player" ->
             {
                 UUID uuid = profilePlayer.getUUID();
-                body.put("profile", presentation.getPlayerProfile(profilePlayer, players, info.apply(uuid)));
+                StatPresentationService.PlayerInfo playerInfo = info.apply(uuid);
+                body.put("profile", presentation.getPlayerProfile(profilePlayer, players, playerInfo, config.notableStats()));
                 // The front view uses the same skin as the head; the slim model only belongs to the player's own skin.
                 ProfileService.CachedProfile cached = profiles.getCached(uuid);
                 body.put("slim", profiles.getSkin(uuid) != null && cached != null && cached.slim());
+                boolean mojang = ProfileService.isMojangUuid(uuid);
+                body.put("mojang", mojang);
+                // When the name (and with it the skin) was last confirmed. Bots without a Mojang account have no
+                // name to confirm, so they get none.
+                if(cached != null && cached.lastChecked() > 0 && (mojang || playerInfo.kind() != PlayerKind.BOT))
+                {
+                    body.put("checked", cached.lastChecked());
+                }
             }
             default ->
             {

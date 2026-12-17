@@ -60,7 +60,7 @@ class StatPresentationServiceTest {
     @Test
     void profileHasPlayTimeRecordsAndNotableStats() {
         List<Player> players = players();
-        StatPresentationService.PlayerProfile alex = service.getPlayerProfile(players.get(0), players, info.apply(alexId));
+        StatPresentationService.PlayerProfile alex = service.getPlayerProfile(players.get(0), players, info.apply(alexId), 15);
 
         assertEquals("Alex", alex.name());
         assertEquals(2, alex.stats());
@@ -96,7 +96,7 @@ class StatPresentationServiceTest {
             players.add(other);
         }
 
-        StatPresentationService.PlayerProfile profile = service.getPlayerProfile(target, players, info.apply(targetId));
+        StatPresentationService.PlayerProfile profile = service.getPlayerProfile(target, players, info.apply(targetId), 10);
         assertEquals(List.of("minecraft:a", "minecraft:b", "minecraft:c"),
                 profile.notable().stream().map(StatPresentationService.NotableStat::key).toList());
         assertEquals(3, profile.records()); // a, e, and b shared

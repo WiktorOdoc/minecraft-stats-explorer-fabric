@@ -25,7 +25,7 @@ in singleplayer.
 - **Players** lists everyone, online players first, with how many statistics they have and their dominant statistic:
   the one where they hold the largest share of the server total.
 - Click a player's name or head to open their profile: skin, play time, records held and their most notable
-  statistics.
+  statistics (up to 15, set with `profile.notable-stats`), with a link to their NameMC page.
 - **Bots** shows or hides bots. While they are hidden, records and totals only count real players.
 - **Live** keeps the page updated.
 - A gray square instead of a head means the skin is still loading. New names and skins can take a few minutes on a
@@ -43,7 +43,14 @@ the others with `/mse markbot`, or on the page:
 3. Hold **left Shift**, point at a player and click **Mark as bot** or **Mark as player**.
 4. When you are done, set it back to `false` and restart.
 
-A player marked as a bot becomes a player again when they really join.
+A player marked as a bot becomes a player again when they really join. A player's profile also has a button to mark
+them.
+
+## OG nicks
+
+Someone who changed their name after they stopped playing shows up under the new one. With `web.allow-editing=true`,
+**Add OG nick** on their profile saves the name they were known by. It shows on the profile and when pointing at their
+name in the tables, and the player filters find it. Save an empty one to remove it. It is kept in `profiles.json`.
 
 ## Commands
 

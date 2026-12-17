@@ -214,14 +214,14 @@ public class SkinService
         catch(IOException | RuntimeException e)
         {
             retryAfter.put(hash, clock.getAsLong() + RETRY_AFTER_FAILURE_MS);
-            LOGGER.debug("Could not get skin {}: {}", hash, e.toString());
+            LOGGER.debug("[stats-explorer] Could not get skin {}: {}", hash, e.toString());
         }
         catch(LinkageError e)
         {
             // A Java runtime without the java.desktop module (image support): the page shows no heads.
             broken = true;
             queue.clear();
-            LOGGER.warn("Player heads are off: this Java runtime cannot process images ({})", e.toString());
+            LOGGER.warn("[stats-explorer] Player heads are off: this Java runtime cannot process images ({})", e.toString());
         }
         finally
         {
@@ -312,7 +312,7 @@ public class SkinService
         }
         catch(IOException | RuntimeException | LinkageError e)
         {
-            LOGGER.debug("Could not draw the body of skin {}: {}", hash, e.toString());
+            LOGGER.debug("[stats-explorer] Could not draw the body of skin {}: {}", hash, e.toString());
             return null;
         }
     }

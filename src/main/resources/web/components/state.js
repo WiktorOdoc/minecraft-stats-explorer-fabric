@@ -18,6 +18,7 @@ export const state = {
     lockTimer: null,
     shiftHeld: false,  // left Shift, which shows the mark buttons
     stale: false,      // the table needs a reload when Shift is released
+    holdRender: false, // the profile's OG nick is being edited: refreshes wait
     lastMark: null,    // { uuid, time }
     rowElements: new Map(), // uuid -> { tr, row } of the rows shown
     tickBase: 0,       // performance.now() at the moment the stats were captured

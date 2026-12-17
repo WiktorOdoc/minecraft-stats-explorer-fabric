@@ -15,6 +15,7 @@ export function showLogin(message) {
     clearTimeout(state.refreshTimer);
     clearTimeout(state.retryTimer);
     clearInterval(state.viewTimer);
+    state.holdRender = false;
     state.route = null;
     state.data = null;
     hideMessage();

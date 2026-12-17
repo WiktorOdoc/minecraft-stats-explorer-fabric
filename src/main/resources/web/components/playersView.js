@@ -3,7 +3,7 @@
 
 import { el, h } from './dom.js';
 import { formatNumber, formatPercent } from './format.js';
-import { displayName, playerCell } from './player.js';
+import { displayName, playerCell, searchName } from './player.js';
 import { statHash } from './routing.js';
 import { state } from './state.js';
 import { buildTable, fillTable, filterInput } from './table.js';
@@ -34,7 +34,7 @@ export function renderPlayers(firstRender) {
         el('content').replaceChildren(
             h('div', { className: 'view-header' },
                 h('h2', { text: 'PLAYERS' }),
-                filterInput('Filter players…', row => displayName(row))),
+                filterInput('Filter players…', searchName)),
             buildTable(COLUMNS));
     }
     state.online = new Set(state.data.onlinePlayers || []);

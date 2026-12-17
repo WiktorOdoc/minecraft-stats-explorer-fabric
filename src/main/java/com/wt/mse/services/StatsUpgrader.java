@@ -122,7 +122,7 @@ public class StatsUpgrader
         }
         catch(RuntimeException e)
         {
-            LOGGER.debug("Could not convert the old stat {} {}", old.section(), old.key(), e);
+            LOGGER.debug("[stats-explorer] Could not convert the old stat {} {}", old.section(), old.key(), e);
         }
         return old; // the DataFixer does not know it: show it under its old name rather than losing it
     }

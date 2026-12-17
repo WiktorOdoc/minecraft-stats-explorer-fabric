@@ -20,6 +20,18 @@ export function formatTicks(ticks) {
     return `${Math.floor(seconds / 3600)} hr, ${Math.floor(seconds / 60) % 60} min, ${seconds % 60} sec`;
 }
 
+const relativeFormat = new Intl.RelativeTimeFormat('en', { numeric: 'auto' }); // the page's words are English
+const AGO_UNITS = [['year', 365 * 86400], ['month', 30 * 86400], ['week', 7 * 86400], ['day', 86400], ['hour', 3600], ['minute', 60]];
+
+/** How long ago something happened, from its age in milliseconds: "3 hours ago", "yesterday", "just now". */
+export function formatAgo(ms) {
+    const seconds = Math.max(0, ms / 1000);
+    for (const [unit, size] of AGO_UNITS) {
+        if (seconds >= size) return relativeFormat.format(-Math.floor(seconds / size), unit);
+    }
+    return 'just now';
+}
+
 /** A wait in seconds: "45s" or "3m 5s". */
 export function formatDuration(seconds) {
     if (seconds < 60) return `${seconds}s`;

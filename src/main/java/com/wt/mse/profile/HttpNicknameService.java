@@ -70,7 +70,7 @@ public class HttpNicknameService implements NicknameService
         }
         catch(IOException e)
         {
-            LOGGER.debug("Mojang API request for {} failed", uuid, e);
+            LOGGER.debug("[stats-explorer] Mojang API request for {} failed", uuid, e);
             return new Failed(false);
         }
     }

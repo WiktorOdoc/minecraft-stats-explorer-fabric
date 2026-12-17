@@ -24,17 +24,25 @@ public class StatPresentationService
 {
     /**
      * What the page shows about a player besides their stats. A null name means it is not known yet; a null skin
-     * that their head image is not available (yet). Players without a skin get the classic Steve's.
+     * that their head image is not available (yet). Players without a skin get the classic Steve's. A non-null OG
+     * name is the name the player was known by on the server, set by hand.
      */
-    public record PlayerInfo(String name, PlayerKind kind, String skin) {}
+    public record PlayerInfo(String name, PlayerKind kind, String skin, String ogName)
+    {
+        public PlayerInfo(String name, PlayerKind kind, String skin)
+        {
+            this(name, kind, skin, null);
+        }
+    }
 
-    public record PlayerRef(String uuid, String name, PlayerKind kind, String skin) {}
+    public record PlayerRef(String uuid, String name, PlayerKind kind, String skin, String ogName) {}
 
     /** One row of a category tab: statistic | server record | record holder | server total. */
     public record CategoryRow(String key, String stat, int max, PlayerRef holder, long total) {}
 
     /** One row of a single statistic's table: player | value | formatted value. */
-    public record StatRow(String uuid, String name, PlayerKind kind, String skin, int value, String formatted) {}
+    public record StatRow(String uuid, String name, PlayerKind kind, String skin, String ogName, int value,
+                          String formatted) {}
 
     public record StatView(String category, String key, String stat, StatWindowType type,
                            long total, String totalFormatted, List<StatRow> rows) {}
@@ -43,7 +51,8 @@ public class StatPresentationService
     public record DominantStat(String category, String key, String stat, int value, long total) {}
 
     /** One row of the players list: player | number of non-zero stats | dominant stat (null if they have none). */
-    public record PlayerSummary(String uuid, String name, PlayerKind kind, String skin, int stats, DominantStat dominant) {}
+    public record PlayerSummary(String uuid, String name, PlayerKind kind, String skin, String ogName, int stats,
+                                DominantStat dominant) {}
 
     /**
      * One of a player's notable stats on their profile.
@@ -60,12 +69,10 @@ public class StatPresentationService
      * @param records how many server records they hold, shared ones included
      * @param players how many players they were compared with (for "rank 3 of 45")
      */
-    public record PlayerProfile(String uuid, String name, PlayerKind kind, String skin, int stats, int records,
+    public record PlayerProfile(String uuid, String name, PlayerKind kind, String skin, String ogName, int stats, int records,
                                 int playTime, String playTimeFormatted, int players, List<NotableStat> notable) {}
 
-    /** At most this many notable stats on a profile... */
-    static final int MAX_NOTABLE = 10;
-    /** ...of which this many are shown whatever the player's rank in them. */
+    /** This many notable stats on a profile are shown whatever the player's rank in them. */
     static final int ALWAYS_NOTABLE = 3;
     private static final String PLAY_TIME = "minecraft:play_time";
 
@@ -123,7 +130,8 @@ public class StatPresentationService
             {
                 UUID uuid = stat.recordHolder.getUUID();
                 PlayerInfo holderInfo = info.apply(uuid);
-                holder = new PlayerRef(uuid.toString(), holderInfo.name(), holderInfo.kind(), holderInfo.skin());
+                holder = new PlayerRef(uuid.toString(), holderInfo.name(), holderInfo.kind(), holderInfo.skin(),
+                        holderInfo.ogName());
             }
             rows.add(new CategoryRow(key, displayName(key), stat.max, holder, stat.total));
         });
@@ -143,7 +151,7 @@ public class StatPresentationService
             total += value;
             PlayerInfo playerInfo = info.apply(player.getUUID());
             rows.add(new StatRow(player.getUUID().toString(), playerInfo.name(), playerInfo.kind(), playerInfo.skin(),
-                    value, format(type, value)));
+                    playerInfo.ogName(), value, format(type, value)));
         }
 
         return new StatView(category, key, displayName(key), type, total, format(type, total), rows);
@@ -171,19 +179,19 @@ public class StatPresentationService
                     best.key(), displayName(best.key()), best.value(), best.total());
             PlayerInfo playerInfo = info.apply(player.getUUID());
             rows.add(new PlayerSummary(player.getUUID().toString(), playerInfo.name(), playerInfo.kind(), playerInfo.skin(),
-                    countNonZero(player), dominant));
+                    playerInfo.ogName(), countNonZero(player), dominant));
         }
         return rows;
     }
 
     /**
      * One player's profile, compared with {@code players} (which must include them): play time, how many records
-     * they hold (shared ones too), and their notable stats. Those are their {@link #MAX_NOTABLE} most dominant stats,
+     * they hold (shared ones too), and their notable stats. Those are their {@code maxNotable} most dominant stats,
      * ordered as in the players list. The first {@link #ALWAYS_NOTABLE} always count; after that the list ends at the
      * first stat where the player is not in the top 10% of {@code players} (rounded up), so on a 10-player server
      * only records continue it. Rank 1 means the player holds the record, shared or not.
      */
-    public PlayerProfile getPlayerProfile(Player player, Collection<Player> players, PlayerInfo info)
+    public PlayerProfile getPlayerProfile(Player player, Collection<Player> players, PlayerInfo info, int maxNotable)
     {
         StatTotals totals = new StatTotals(players);
 
@@ -203,7 +211,7 @@ public class StatPresentationService
         byDominance.sort(DOMINANCE); // stable: a tie keeps the one found first, as in the players list
         int topRanks = (players.size() + 9) / 10; // the top 10%, rounded up
         List<NotableStat> notable = new ArrayList<>();
-        for(Candidate candidate : byDominance.subList(0, Math.min(MAX_NOTABLE, byDominance.size())))
+        for(Candidate candidate : byDominance.subList(0, Math.min(maxNotable, byDominance.size())))
         {
             String category = Player.CATEGORIES.get(candidate.categoryIndex());
             int rank = 1; // ties share the better rank
@@ -224,7 +232,7 @@ public class StatPresentationService
         }
 
         int playTime = player.getCategory("custom").getOrDefault(PLAY_TIME, 0);
-        return new PlayerProfile(player.getUUID().toString(), info.name(), info.kind(), info.skin(),
+        return new PlayerProfile(player.getUUID().toString(), info.name(), info.kind(), info.skin(), info.ogName(),
                 countNonZero(player), records, playTime, formattingService.formatTime(playTime), players.size(), notable);
     }
 

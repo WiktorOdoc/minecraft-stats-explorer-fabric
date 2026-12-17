@@ -29,7 +29,8 @@ public record ModConfig(
         int refreshIntervalSeconds,
         int profileRecheckDays,
         int apiDelayMs,
-        Boolean offlineUuidsAreBots)
+        Boolean offlineUuidsAreBots,
+        int notableStats)
 {
     public static final String FILE_NAME = "stats-explorer.properties";
     private static final Logger LOGGER = LoggerFactory.getLogger("stats-explorer");
@@ -90,6 +91,12 @@ public record ModConfig(
             # auto = true when online-mode=true in server.properties. Set true behind an online-mode proxy
             # (Velocity, BungeeCord); set false if real players use offline-mode accounts.
             bots.offline-uuids-are-bots=auto
+
+            # ---- Player profiles ----
+            # A profile lists up to this many of the player's most notable statistics: those in which they hold the
+            # largest share of the server total. The first 3 always show; after that the list ends at the first one
+            # where the player is not in the top 10% of players.
+            profile.notable-stats=15
             """;
 
     public static ModConfig defaults()
@@ -148,11 +155,11 @@ public record ModConfig(
         {
             String lineEnd = text.isEmpty() || text.endsWith("\n") ? "" : newline;
             Files.writeString(file, lineEnd + missing, StandardCharsets.UTF_8, StandardOpenOption.APPEND);
-            LOGGER.info("Added new settings to the end of {}", file);
+            LOGGER.info("[stats-explorer] Added new settings to the end of {}", file);
         }
         catch(IOException e)
         {
-            LOGGER.warn("Could not add new settings to {}, their defaults apply: {}", file, e.toString());
+            LOGGER.warn("[stats-explorer] Could not add new settings to {}, their defaults apply: {}", file, e.toString());
         }
     }
 
@@ -177,7 +184,8 @@ public record ModConfig(
                 intValue(p, "stats.refresh-interval-seconds", 10, 1, 3600),
                 intValue(p, "profiles.recheck-days", 7, 1, 3650),
                 intValue(p, "profiles.api-delay-ms", 1000, 200, 3_600_000),
-                autoBooleanValue(p, "bots.offline-uuids-are-bots"));
+                autoBooleanValue(p, "bots.offline-uuids-are-bots"),
+                intValue(p, "profile.notable-stats", 15, 3, 100));
     }
 
     /** Resolves {@code bots.offline-uuids-are-bots}: "auto" follows the server's online-mode setting. */

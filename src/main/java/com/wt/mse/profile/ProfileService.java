@@ -80,30 +80,38 @@ public class ProfileService
      * @param slim         the skin is for the slim model
      * @param skinChecked  when the skin was last confirmed by an online player's profile or the API; 0 if never.
      *                     Separate from {@code lastChecked} because not every online profile has a skin.
+     * @param ogName       the name the player was known by on the server, set by hand on the web page; null if none.
+     *                     Left out of the cache file when null.
      */
     public record CachedProfile(String name, long lastChecked, Status status, boolean seenAsBot, boolean seenAsPlayer,
-                                String skin, boolean slim, long skinChecked)
+                                String skin, boolean slim, long skinChecked, String ogName)
     {
-        static final CachedProfile EMPTY = new CachedProfile(null, 0, Status.NOT_FOUND, false, false, null, false, 0);
+        static final CachedProfile EMPTY = new CachedProfile(null, 0, Status.NOT_FOUND, false, false, null, false, 0, null);
 
         CachedProfile withName(String newName, long checkedAt, Status newStatus)
         {
-            return new CachedProfile(newName, checkedAt, newStatus, seenAsBot, seenAsPlayer, skin, slim, skinChecked);
+            return new CachedProfile(newName, checkedAt, newStatus, seenAsBot, seenAsPlayer, skin, slim, skinChecked, ogName);
         }
 
         CachedProfile withFlags(boolean bot, boolean player)
         {
-            return new CachedProfile(name, lastChecked, status, bot, player, skin, slim, skinChecked);
+            return new CachedProfile(name, lastChecked, status, bot, player, skin, slim, skinChecked, ogName);
         }
 
         CachedProfile withSkin(SkinTextures.Skin newSkin, long checkedAt)
         {
-            return new CachedProfile(name, lastChecked, status, seenAsBot, seenAsPlayer, newSkin.hash(), newSkin.slim(), checkedAt);
+            return new CachedProfile(name, lastChecked, status, seenAsBot, seenAsPlayer, newSkin.hash(), newSkin.slim(),
+                    checkedAt, ogName);
         }
 
         CachedProfile withSkinChecked(long checkedAt)
         {
-            return new CachedProfile(name, lastChecked, status, seenAsBot, seenAsPlayer, skin, slim, checkedAt);
+            return new CachedProfile(name, lastChecked, status, seenAsBot, seenAsPlayer, skin, slim, checkedAt, ogName);
+        }
+
+        CachedProfile withOgName(String newOgName)
+        {
+            return new CachedProfile(name, lastChecked, status, seenAsBot, seenAsPlayer, skin, slim, skinChecked, newOgName);
         }
     }
 
@@ -238,6 +246,20 @@ public class ProfileService
         recordSeen(uuid, false);
     }
 
+    /** The name the player was known by on the server, set by hand; null if none. */
+    public String getOgName(UUID uuid)
+    {
+        CachedProfile profile = cache.get(uuid);
+        return profile == null ? null : profile.ogName();
+    }
+
+    /** Sets the name the player was known by on the server. Null or blank removes it. */
+    public void setOgName(UUID uuid, String ogName)
+    {
+        String value = ogName == null || ogName.isBlank() ? null : ogName.strip();
+        updateFlags(uuid, profile -> profile.withOgName(value)); // saved soon, like a bot mark: it cannot be looked up again
+    }
+
     /** The UUIDs among {@code candidates} whose known name is {@code name}, ignoring case. */
     public List<UUID> findByName(String name, Collection<UUID> candidates)
     {
@@ -348,7 +370,7 @@ public class ProfileService
         nameless.forEach(uuid -> update(uuid, profile -> profile.name() != null ? profile
                 : profile.withName(null, now, Status.NOT_FOUND))); // so it is not searched again
         markDirtySaveSoon();
-        LOGGER.info("Found {} bot names from their UUIDs, {} are too long to find", found.size(), nameless.size());
+        LOGGER.info("[stats-explorer] Found {} bot names from their UUIDs, {} are too long to find", found.size(), nameless.size());
     }
 
     /**
@@ -443,7 +465,7 @@ public class ProfileService
             }
             catch(RuntimeException e)
             {
-                LOGGER.debug("Skin listener failed", e);
+                LOGGER.debug("[stats-explorer] Skin listener failed", e);
             }
         }
     }
@@ -513,7 +535,7 @@ public class ProfileService
         }
         catch(RuntimeException e)
         {
-            LOGGER.error("Saving player profiles failed", e); // an exception would end the timer
+            LOGGER.error("[stats-explorer] Saving player profiles failed", e); // an exception would end the timer
         }
     }
 
@@ -569,7 +591,7 @@ public class ProfileService
                     retryAfter.put(uuid, now + RETRY_AFTER_FAILURE_MS);
                     if(failed.rateLimited())
                     {
-                        LOGGER.warn("Mojang API rate limit hit; pausing name lookups for {} seconds", RATE_LIMIT_PAUSE_MS / 1000);
+                        LOGGER.warn("[stats-explorer] Mojang API rate limit hit; pausing name lookups for {} seconds", RATE_LIMIT_PAUSE_MS / 1000);
                         return true;
                     }
                 }
@@ -617,21 +639,21 @@ public class ProfileService
                     damaged = true; // skip the entry: it stays in the renamed file
                 }
             }
-            LOGGER.info("Loaded {} cached player profiles", cache.size());
+            LOGGER.info("[stats-explorer] Loaded {} cached player profiles", cache.size());
             if(recheckNames)
             {
                 markDirtySaveSoon();
-                LOGGER.info("The profile cache is from an older version: every name will be checked with the Mojang API once");
+                LOGGER.info("[stats-explorer] The profile cache is from an older version: every name will be checked with the Mojang API once");
             }
         }
         catch(IOException | RuntimeException e)
         {
             damaged = true;
-            LOGGER.warn("Could not read {}, starting with an empty profile cache: {}", cacheFile, e.toString());
+            LOGGER.warn("[stats-explorer] Could not read {}, starting with an empty profile cache: {}", cacheFile, e.toString());
         }
         if(damaged)
         {
-            LOGGER.warn("{} is damaged. It will be renamed rather than overwritten, as it may hold bot marks", cacheFile);
+            LOGGER.warn("[stats-explorer] {} is damaged. It will be renamed rather than overwritten, as it may hold bot marks", cacheFile);
         }
     }
 
@@ -649,7 +671,7 @@ public class ProfileService
             {
                 Path copy = cacheFile.resolveSibling(cacheFile.getFileName() + ".damaged-" + clock.getAsLong());
                 Files.move(cacheFile, copy); // if this fails, nothing is written and it is tried again later
-                LOGGER.warn("Kept the damaged profile cache as {}", copy);
+                LOGGER.warn("[stats-explorer] Kept the damaged profile cache as {}", copy);
             }
             damaged = false;
             AtomicFiles.writeString(cacheFile, gson.toJson(new CacheFile(CACHE_VERSION, profiles)), false);
@@ -658,7 +680,7 @@ public class ProfileService
         {
             dirty = true;
             nextSave = clock.getAsLong() + SAVE_RETRY_MS;
-            LOGGER.warn("Could not save {}: {}", cacheFile, e.toString());
+            LOGGER.warn("[stats-explorer] Could not save {}: {}", cacheFile, e.toString());
         }
     }
 }

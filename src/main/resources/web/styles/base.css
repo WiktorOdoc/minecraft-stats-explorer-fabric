@@ -55,7 +55,7 @@ button {
 button.secondary { background: transparent; color: var(--accent); }
 button:disabled { opacity: 0.55; cursor: default; }
 
-input[type="password"], input[type="search"] {
+input[type="password"], input[type="search"], input[type="text"] {
     font: inherit;
     padding: 7px 10px;
     border-radius: 6px;

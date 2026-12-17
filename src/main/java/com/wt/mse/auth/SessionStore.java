@@ -71,7 +71,7 @@ public class SessionStore
         }
         catch(IOException | JsonParseException e)
         {
-            LOGGER.warn("Could not read {}; everyone will need to log in again: {}", file, e.toString());
+            LOGGER.warn("[stats-explorer] Could not read {}; everyone will need to log in again: {}", file, e.toString());
         }
     }
 
@@ -136,7 +136,7 @@ public class SessionStore
         }
         catch(IOException e)
         {
-            LOGGER.warn("Could not save {}: {}", file, e.toString());
+            LOGGER.warn("[stats-explorer] Could not save {}: {}", file, e.toString());
         }
     }
 

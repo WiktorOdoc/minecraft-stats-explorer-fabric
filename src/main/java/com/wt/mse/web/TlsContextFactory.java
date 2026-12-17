@@ -134,7 +134,7 @@ public final class TlsContextFactory
         }
 
         AtomicFiles.writeString(passwordFile, password, true);
-        LOGGER.info("Generated a self-signed HTTPS certificate in {}", keyStoreFile);
+        LOGGER.info("[stats-explorer] Generated a self-signed HTTPS certificate in {}", keyStoreFile);
     }
 
     private static PrivateKey readPrivateKey(Path file) throws IOException, GeneralSecurityException

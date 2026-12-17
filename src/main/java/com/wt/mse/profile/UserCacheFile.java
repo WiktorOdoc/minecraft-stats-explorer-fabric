@@ -60,7 +60,7 @@ public final class UserCacheFile
         }
         catch(IOException | JsonParseException e)
         {
-            LOGGER.warn("Could not read {}; names it has will come from the Mojang API instead: {}", file, e.toString());
+            LOGGER.warn("[stats-explorer] Could not read {}; names it has will come from the Mojang API instead: {}", file, e.toString());
         }
         return names;
     }

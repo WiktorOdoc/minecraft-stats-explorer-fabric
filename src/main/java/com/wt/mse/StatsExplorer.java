@@ -82,7 +82,7 @@ public class StatsExplorer implements ModInitializer
             catch(IllegalStateException e)
             {
                 passwordReadable = false; // never fall back to a public page because the password file is broken
-                LOGGER.error("{} The web page will not start.", e.getMessage());
+                LOGGER.error("[stats-explorer] {} The web page will not start.", e.getMessage());
             }
 
             SessionStore sessions = new SessionStore(cacheDirectory.resolve("sessions.json"), SESSION_LIFETIME_MS, clock);
@@ -129,7 +129,7 @@ public class StatsExplorer implements ModInitializer
         }
         catch(Exception e)
         {
-            LOGGER.error("Stats Explorer failed to start", e);
+            LOGGER.error("[stats-explorer] Stats Explorer failed to start", e);
             cleanup.reversed().forEach(Runnable::run);
         }
     }
@@ -138,12 +138,12 @@ public class StatsExplorer implements ModInitializer
     {
         if(runtime.config().allowEditing() && !passwords.isSet())
         {
-            LOGGER.warn("web.allow-editing is on and no password is set: everyone who can open the page can mark "
+            LOGGER.warn("[stats-explorer] web.allow-editing is on and no password is set: everyone who can open the page can mark "
                     + "players as bots. Set a password with /mse setpassword, or turn editing off when you are done.");
         }
         if(passwords.isSet() && runtime.shouldWarnInsecure())
         {
-            LOGGER.warn("A password is set but HTTPS is off: the password and session cookie are sent unencrypted. "
+            LOGGER.warn("[stats-explorer] A password is set but HTTPS is off: the password and session cookie are sent unencrypted. "
                     + "Set https.enabled=true in {} or use an HTTPS reverse proxy (or web.http-warnings=false to hide this).", configDirectory.resolve(ModConfig.FILE_NAME));
         }
     }
@@ -177,7 +177,7 @@ public class StatsExplorer implements ModInitializer
         }
         catch(RuntimeException e)
         {
-            LOGGER.warn("Could not record the join of {}", player.getUUID(), e); // never break joining
+            LOGGER.warn("[stats-explorer] Could not record the join of {}", player.getUUID(), e); // never break joining
         }
     }
 
@@ -195,7 +195,7 @@ public class StatsExplorer implements ModInitializer
         catch(Exception e)
         {
             // With HTTPS enabled but broken, the page stays off rather than falling back to plain HTTP.
-            LOGGER.error("Could not start the Stats Explorer web server on port {}: {}", config.port(), e.toString());
+            LOGGER.error("[stats-explorer] Could not start the Stats Explorer web server on port {}: {}", config.port(), e.toString());
             return null;
         }
     }

@@ -1,14 +1,19 @@
-// A player's profile (#player/<uuid>): their skin, name and UUID, play time, records and total stats, and their most
-// notable statistics. Opening one adds a tab for it beside "Players", which stays until it is closed.
+// A player's profile (#player/<uuid>): their skin, name, OG nick and UUID, play time, records and total stats, and
+// their most notable statistics. Opening one adds a tab for it beside "Players", which stays until it is closed.
+// With web.allow-editing, the card also sets the OG nick and marks the player as a bot or a player.
 
+import { postJson } from './api.js';
 import { el, h, isLive } from './dom.js';
-import { formatNumber, formatPercent, formatTicks } from './format.js';
+import { formatAgo, formatNumber, formatPercent, formatTicks } from './format.js';
+import { canEdit } from './marking.js';
 import { botIcon, isOfflineUuid } from './player.js';
 import { PLAYERS, PROFILE, profileHash, statHash } from './routing.js';
-import { state } from './state.js';
+import { actions, sessionExpired, state } from './state.js';
 import { buildTable, fillTable } from './table.js';
 
 const TICK_MS = 50;
+/** The same limit as the server's. */
+const MAX_OG_NAME = 32;
 
 const COLUMNS = [
     {
@@ -72,6 +77,7 @@ export function renderProfile() {
     tabLink.textContent = profile.name || 'Unknown player';
 
     const playTime = h('dd', { text: profile.playTimeFormatted });
+    const ogLine = profile.ogName ? h('p', { className: 'profile-og', text: `OG nick: ${profile.ogName}` }) : null;
     state.groupRows = null;
     state.totalElement = null;
     el('content').replaceChildren(
@@ -82,11 +88,17 @@ export function renderProfile() {
                     h('span', { className: profile.name ? '' : 'unknown', text: profile.name || 'Unknown name' }),
                     profile.kind === 'BOT' ? h('span', { className: 'tag', text: 'bot', title: 'Bot (e.g. a Carpet fake player)' }) : null,
                     online ? h('span', { className: 'online-dot', title: 'Online now' }) : null),
+                ogLine,
                 h('p', { className: 'profile-uuid', text: profile.uuid }),
+                updatedLine(),
                 h('dl', { className: 'profile-facts' },
                     fact('Time played', playTime),
                     fact('Records', h('dd', { text: formatNumber(profile.records), title: 'Server records held, shared ones included' })),
-                    fact('Total stats', h('dd', { text: formatNumber(profile.stats) }))))),
+                    fact('Total stats', h('dd', { text: formatNumber(profile.stats) })))),
+            // Top right, beside the name: the edit buttons, then NameMC.
+            h('div', { className: 'profile-corner' },
+                canEdit() ? editButtons(profile, ogLine) : null,
+                state.data.mojang ? nameMcLink(profile.uuid) : null)),
         h('h3', { className: 'profile-section', text: 'Most notable statistics' }),
         buildTable(COLUMNS));
     fillTable(profile.notable);
@@ -103,6 +115,95 @@ export function renderProfile() {
 
 function fact(label, value) {
     return h('div', {}, h('dt', { text: label }), value);
+}
+
+/** The player's NameMC page, in a new tab. */
+function nameMcLink(uuid) {
+    return h('a', {
+        className: 'profile-namemc', href: `https://namemc.com/profile/${uuid}`, target: '_blank',
+        rel: 'noopener noreferrer', text: 'NameMC ↗', title: 'Name history and skins on NameMC',
+    });
+}
+
+/** When the name and skin were last confirmed; nothing for bots without a Mojang account. */
+function updatedLine() {
+    const checked = state.data.checked;
+    if (!checked) return null;
+    return h('p', { className: 'profile-updated', text: `Last updated ${formatAgo(state.data.now - checked)}` });
+}
+
+// ---- editing: the OG nick and bot or player ----
+
+/** "Add/Edit OG nick" and "Mark as bot/player". ogLine is the shown OG nick, or null. */
+function editButtons(profile, ogLine) {
+    const edit = h('button', {
+        type: 'button', className: 'secondary profile-og-button', text: profile.ogName ? 'Edit OG nick' : 'Add OG nick',
+    });
+    edit.addEventListener('click', () => {
+        const form = ogForm(profile, () => {
+            form.replaceWith(ogLine || '');
+            edit.hidden = false;
+            resumeRefresh();
+        });
+        if (ogLine) ogLine.replaceWith(form);
+        else el('content').querySelector('.profile-name').after(form);
+        edit.hidden = true;
+        form.querySelector('input').focus();
+    });
+
+    const kind = profile.kind === 'BOT' ? 'PLAYER' : 'BOT';
+    const mark = h('button', {
+        type: 'button', className: kind === 'BOT' ? 'secondary' : 'secondary profile-mark-player',
+        text: kind === 'BOT' ? 'Mark as bot' : 'Mark as player',
+    });
+    mark.addEventListener('click', () => send(mark, '/api/mark', { uuid: profile.uuid, kind }));
+    return h('div', { className: 'profile-actions' }, edit, mark);
+}
+
+/** The OG nick field: Enter or Save saves (empty removes it), Esc or Cancel goes back. */
+function ogForm(profile, cancel) {
+    state.holdRender = true; // a refresh would rebuild the card and throw away what is being typed
+    const input = h('input', {
+        type: 'text', value: profile.ogName || '', maxLength: MAX_OG_NAME, placeholder: 'OG nick (empty removes it)',
+        'aria-label': 'OG nick',
+    });
+    const save = h('button', { type: 'submit', text: 'Save' });
+    const back = h('button', { type: 'button', className: 'secondary', text: 'Cancel' });
+    const form = h('form', { className: 'profile-og-edit' }, input, save, back);
+    form.addEventListener('submit', event => {
+        event.preventDefault();
+        send(save, '/api/ogname', { uuid: profile.uuid, name: input.value.trim() });
+    });
+    back.addEventListener('click', cancel);
+    input.addEventListener('keydown', event => { if (event.key === 'Escape') cancel(); });
+    return form;
+}
+
+/** Posts a change, then reloads the profile; an error shows on the button. */
+async function send(button, path, data) {
+    button.disabled = true;
+    let result;
+    try {
+        result = await postJson(path, data);
+    } catch {
+        result = { status: 0, body: { error: 'Cannot reach the server' } };
+    }
+    if (result.status === 401) {
+        state.holdRender = false;
+        sessionExpired();
+        return;
+    }
+    if (result.status !== 200) {
+        button.disabled = false;
+        button.textContent = result.body.error || `Error ${result.status}`;
+        return;
+    }
+    resumeRefresh();
+}
+
+function resumeRefresh() {
+    state.holdRender = false;
+    actions.load();
 }
 
 /** The front of the whole skin, the robot for bots with made-up names, or a gray figure while it loads. */

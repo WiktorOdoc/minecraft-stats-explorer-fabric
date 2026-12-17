@@ -10,6 +10,11 @@ export function displayName(player) {
     return player.name || player.uuid;
 }
 
+/** What the players filters search in: the name and the OG nick. */
+export function searchName(player) {
+    return player.ogName ? `${displayName(player)} ${player.ogName}` : displayName(player);
+}
+
 /** The player column of a ranking or the players list. */
 export function playerCell(row) {
     const fragment = document.createDocumentFragment();
@@ -38,6 +43,7 @@ export function nameNode(player) {
         : h('span', { className: 'unknown', text: player.uuid, title: 'Name not known' });
 
     const link = h('a', { href: profileHash(player.uuid), className: 'player-link' }, headNode(player), name);
+    if (player.ogName) link.title = `OG nick: ${player.ogName}`;
     if (player.kind === 'BOT') {
         name.classList.add('bot-name');
         link.append(h('span', { className: 'tag', text: 'bot', title: 'Bot (e.g. a Carpet fake player)' }));

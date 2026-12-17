@@ -98,6 +98,7 @@ function route() {
     state.sort = { ...(next.category === PLAYERS ? PLAYERS_SORT : next.category === PROFILE ? PROFILE_SORT
         : next.stat ? STAT_SORT : CATEGORY_SORT) };
     clearInterval(state.viewTimer);
+    state.holdRender = false; // an unsaved OG nick is dropped when going elsewhere
     if (next.category === PROFILE) openProfileTab(next.uuid);
 
     for (const link of el('tabs').children) {
@@ -153,8 +154,9 @@ async function load() {
         return;
     }
 
-    if (isMarking()) {
-        // Rows must not move under the cursor while marking, or the click would hit someone else.
+    if (isMarking() || state.holdRender) {
+        // Rows must not move under the cursor while marking, or the click would hit someone else; and an OG nick
+        // being typed must not be thrown away.
         state.stale = true;
         scheduleRefresh();
         return;

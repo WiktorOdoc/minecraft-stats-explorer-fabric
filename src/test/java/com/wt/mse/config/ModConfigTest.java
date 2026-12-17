@@ -54,8 +54,11 @@ class ModConfigTest {
         properties.setProperty("web.http-warnings", "false");
         properties.setProperty("web.allow-editing", "true");
         properties.setProperty("web.request-timeout-seconds", "15");
+        properties.setProperty("profile.notable-stats", "20");
 
         ModConfig config = ModConfig.fromProperties(properties);
+        assertEquals(20, config.notableStats());
+        assertEquals(15, ModConfig.fromProperties(new Properties()).notableStats());
         assertEquals(9000, config.port());
         assertFalse(config.httpWarnings());
         assertTrue(config.allowEditing());

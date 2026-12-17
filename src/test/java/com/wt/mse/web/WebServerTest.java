@@ -97,7 +97,7 @@ class WebServerTest {
                 new LoginRateLimiter(3, 10_000, 3_600_000), System::currentTimeMillis, 1_000);
 
         SSLContext ssl = https ? TlsContextFactory.selfSigned(dir.resolve("https")) : null;
-        ModConfig config = new ModConfig(0, "127.0.0.1", trustProxy, true, 3, editing, https, "", "", 10, 7, 1000, null);
+        ModConfig config = new ModConfig(0, "127.0.0.1", trustProxy, true, 3, editing, https, "", "", 10, 7, 1000, null, 15);
         skins = new SkinService(dir.resolve("skins"), hash -> {
                     downloads.add(hash);
                     return SkinServiceTest.skinPng(64, 0xFFFF0000, 0);
@@ -193,6 +193,10 @@ class WebServerTest {
         assertEquals("Alex", alexProfile.get("name").getAsString());
         assertEquals(1, alexProfile.get("records").getAsInt());
         assertEquals(2, alexProfile.getAsJsonArray("notable").size());
+        JsonObject alexPage = json(get("/api/player?uuid=" + ALEX, null));
+        assertTrue(alexPage.get("mojang").getAsBoolean());
+        assertFalse(alexPage.has("checked")); // Alex's name is from usercache.json, never confirmed
+        assertFalse(alexProfile.has("ogName")); // left out until one is set
         // A bot's profile with bots hidden still compares the bot itself with the players.
         assertEquals(2, json(get("/api/player?uuid=" + STEVE + "&bots=0", null)).getAsJsonObject("profile").get("players").getAsInt());
         assertEquals(404, get("/api/player?uuid=" + UUID.randomUUID(), null).statusCode());
@@ -453,6 +457,56 @@ class WebServerTest {
         assertEquals(405, client.send(HttpRequest.newBuilder(URI.create(base + "/api/mark"))
                 .method("OPTIONS", HttpRequest.BodyPublishers.noBody()).build(), HttpResponse.BodyHandlers.ofString()).statusCode());
         assertEquals(PlayerKind.PLAYER, profiles.kind(ALEX));
+    }
+
+    private HttpResponse<String> ogName(String body) throws Exception {
+        return client.send(HttpRequest.newBuilder(URI.create(base + "/api/ogname"))
+                .header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(body))
+                .build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    @Test
+    void ogNamesAreSetShownAndRemoved() throws Exception {
+        start(false);
+        get("/api/players", null);
+        assertEquals(403, ogName("{\"uuid\":\"" + ALEX + "\",\"name\":\"Old\"}").statusCode());
+        assertNull(profiles.getOgName(ALEX));
+        stop();
+
+        editing = true;
+        start(false);
+        get("/api/players", null);
+        HttpResponse<String> set = ogName("{\"uuid\":\"" + ALEX + "\",\"name\":\"  OldAlex \"}");
+        assertEquals(200, set.statusCode());
+        assertEquals("OldAlex", json(set).get("ogName").getAsString());
+        assertEquals("OldAlex", json(get("/api/player?uuid=" + ALEX, null)).getAsJsonObject("profile").get("ogName").getAsString());
+        JsonObject row = json(get("/api/ranking?category=custom&key=jump", null)).getAsJsonObject("view").getAsJsonArray("rows")
+                .asList().stream().map(e -> e.getAsJsonObject()).filter(r -> r.get("uuid").getAsString().equals(ALEX.toString()))
+                .findFirst().orElseThrow();
+        assertEquals("OldAlex", row.get("ogName").getAsString());
+
+        assertEquals(400, ogName("{\"uuid\":\"" + ALEX + "\",\"name\":\"" + "x".repeat(WebServer.MAX_OG_NAME + 1) + "\"}").statusCode());
+        assertEquals(400, ogName("{\"uuid\":\"" + ALEX + "\",\"name\":\"a\\nb\"}").statusCode());
+        assertEquals(400, ogName("{\"uuid\":\"" + ALEX + "\"}").statusCode());
+        assertEquals(400, ogName("{\"uuid\":\"" + ALEX + "\",\"name\":5}").statusCode());
+        assertEquals(413, ogName("{\"uuid\":\"" + ALEX + "\",\"name\":\"" + "y".repeat(5000) + "\"}").statusCode());
+        assertEquals(404, ogName("{\"uuid\":\"" + UUID.randomUUID() + "\",\"name\":\"x\"}").statusCode());
+        assertEquals("OldAlex", profiles.getOgName(ALEX));
+
+        assertEquals(200, ogName("{\"uuid\":\"" + ALEX + "\",\"name\":\"\"}").statusCode());
+        assertNull(profiles.getOgName(ALEX));
+    }
+
+    @Test
+    void ogNamesAreOnlyVisibleCharacters() {
+        for (String ok : new String[]{"", "  ", "Steve", "Ste ve_2", "<b>&\"'</b>", "Żółw", "名前", "🐢🐢", "x".repeat(32),
+                " " + "x".repeat(32) + " "}) {
+            assertTrue(WebServer.isValidOgName(ok), ok);
+        }
+        for (String bad : new String[]{null, "x".repeat(33), "a\nb", "a\tb", "a\u0000b", "a\u202Eb", "a\u200Bb",
+                "a\u2028b", "a\uE000b", "a\uD800b", "a\u0378b"}) {
+            assertFalse(WebServer.isValidOgName(bad), String.valueOf(bad));
+        }
     }
 
     @Test

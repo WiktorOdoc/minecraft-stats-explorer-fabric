@@ -499,6 +499,26 @@ class ProfileServiceTest {
     }
 
     @Test
+    void ogNamesAreSavedOnlyOnceSet() throws Exception {
+        ProfileService profiles = create();
+        profiles.recordJoin(MOJANG_A, online("ilmango"), false);
+        profiles.save();
+        assertFalse(java.nio.file.Files.readString(dir.resolve("profiles.json")).contains("ogName"));
+
+        profiles.setOgName(MOJANG_A, " Mango ");
+        apiResults.put(MOJANG_A, new NicknameService.Found("ilmango2", null));
+        profiles.processLookup(MOJANG_A); // a name update keeps it
+        profiles.save();
+        ProfileService restarted = create();
+        restarted.load();
+        assertEquals("Mango", restarted.getOgName(MOJANG_A));
+        assertEquals("ilmango2", restarted.getName(MOJANG_A));
+
+        restarted.setOgName(MOJANG_A, "  ");
+        assertNull(restarted.getOgName(MOJANG_A));
+    }
+
+    @Test
     void cacheSurvivesRestart() {
         ProfileService profiles = create();
         apiResults.put(MOJANG_A, new NicknameService.Found("Steve", new SkinTextures.Skin(SKIN_A, true)));

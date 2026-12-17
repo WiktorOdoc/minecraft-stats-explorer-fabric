@@ -162,7 +162,7 @@ public class StatsRepository implements AutoCloseable
                     {
                         throw new CompletionException(error); // keeps the previous snapshot: the files are older
                     }
-                    LOGGER.warn("Could not copy online players' stats from the server thread: {}", error.toString());
+                    LOGGER.warn("[stats-explorer] Could not copy online players' stats from the server thread: {}", error.toString());
                     return LiveStatsSource.Capture.EMPTY;
                 })
                 .thenApplyAsync(this::build, executor);
@@ -180,7 +180,7 @@ public class StatsRepository implements AutoCloseable
             }
             if(error != null)
             {
-                LOGGER.error("Refreshing player stats failed", error);
+                LOGGER.error("[stats-explorer] Refreshing player stats failed", error);
             }
         });
         if(!published.isDone())
@@ -239,7 +239,7 @@ public class StatsRepository implements AutoCloseable
         }
         catch(RuntimeException e)
         {
-            LOGGER.warn("Stats refresh listener failed", e);
+            LOGGER.warn("[stats-explorer] Stats refresh listener failed", e);
         }
 
         return new Snapshot(List.copyOf(players.values()), Set.copyOf(capture.stats().keySet()), clock.getAsLong());
@@ -256,7 +256,7 @@ public class StatsRepository implements AutoCloseable
         catch(IOException | RuntimeException e)
         {
             // Can happen if the game is writing the file right now; the next refresh tries again.
-            LOGGER.warn("Could not read stats file {}: {}", file.path().getFileName(), e.toString());
+            LOGGER.warn("[stats-explorer] Could not read stats file {}: {}", file.path().getFileName(), e.toString());
             return null;
         }
     }

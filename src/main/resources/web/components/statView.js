@@ -3,7 +3,7 @@
 
 import { el, h } from './dom.js';
 import { formatNumber, formatPercent, formatTicks } from './format.js';
-import { displayName, playerCell } from './player.js';
+import { displayName, playerCell, searchName } from './player.js';
 import { state } from './state.js';
 import { buildTable, fillTable, filterInput } from './table.js';
 import { currentTotal, currentValue, isTicking, updateTicker, updateTotal } from './ticking.js';
@@ -57,7 +57,7 @@ export function renderStat(firstRender) {
             h('a', { className: 'back-link', href: '#' + view.category, text: '← ' + view.category }),
             h('div', { className: 'view-header' },
                 h('h2', { text: `${view.category}: ${view.stat}` }),
-                filterInput('Filter players…', row => displayName(row))),
+                filterInput('Filter players…', searchName)),
             buildTable(columnsFor(view.type)),
             state.totalElement);
     }

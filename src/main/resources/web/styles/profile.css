@@ -52,6 +52,8 @@ svg.profile-skin { padding: 48px 0; } /* the robot head, centred where the body 
 .profile-info { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .profile-name { display: flex; align-items: center; gap: 10px; margin: 0; font-size: 26px; }
 .profile-name .tag { font-size: 12px; }
+.profile-og { margin: 0; color: var(--muted); font-size: 18px; }
+.profile-updated { margin: 0; color: var(--muted); font-size: 13px; }
 .profile-uuid {
     margin: 0;
     color: var(--muted);
@@ -63,6 +65,31 @@ svg.profile-skin { padding: 48px 0; } /* the robot head, centred where the body 
 .profile-facts { display: flex; flex-wrap: wrap; gap: 16px 40px; margin: 16px 0 0; }
 .profile-facts dt { color: var(--muted); font-size: 13px; }
 .profile-facts dd { margin: 2px 0 0; font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+/* The edit buttons and the NameMC link: at the top, pushed to the right; below the rest on narrow screens. */
+.profile-corner {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px 16px;
+    align-self: flex-start;
+    margin-left: auto;
+}
+.profile-namemc { font-size: 13px; white-space: nowrap; }
+
+/* ---- editing (web.allow-editing) ---- */
+
+.profile-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.profile-actions button, .profile-og-edit button { padding: 4px 12px; font-size: 13px; }
+.profile-mark-player { --accent: #c4650f; } /* orange, as in the tables */
+.profile-og-button { --accent: #0b8a9b; }    /* cyan */
+@media (prefers-color-scheme: dark) {
+    .profile-mark-player { --accent: #f0a04b; }
+    .profile-og-button { --accent: #4dd0e1; }
+}
+.profile-og-edit { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.profile-og-edit input { width: 16em; padding: 4px 8px; }
 
 .profile-section { margin: 28px 0 12px; font-size: 18px; }
 
