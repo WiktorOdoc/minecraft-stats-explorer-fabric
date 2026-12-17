@@ -1,0 +1,66 @@
+/* Players in tables: head, name, bot tag, online dot, mark buttons, and the players list's dominant stat. */
+
+.player { position: relative; display: inline-flex; align-items: center; gap: 10px; vertical-align: middle; }
+.head {
+    flex: none;
+    width: 24px;
+    height: 24px;
+    border-radius: 3px;
+    image-rendering: pixelated;
+}
+.head-none { background: var(--border); }
+.head-bot {
+    fill: none;
+    stroke: var(--text);
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+.head-bot .filled { fill: var(--text); stroke: none; }
+
+.unknown { color: var(--muted); font-style: italic; white-space: normal; } /* a UUID may wrap when space is short */
+.bot-name { color: var(--muted); }
+.tag {
+    display: inline-block;
+    padding: 0 6px;
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    font-size: 11px;
+    line-height: 16px;
+    color: var(--muted);
+    vertical-align: middle;
+}
+.online-dot {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--online);
+    margin-left: 6px;
+    vertical-align: middle;
+}
+
+/* ---- marking bots and players (hold left Shift) ---- */
+
+.mark {
+    display: none;
+    position: absolute; /* beside the name without moving the columns */
+    left: 100%;
+    top: 50%;
+    transform: translateY(-50%);
+    margin-left: 8px;
+    padding: 2px 10px;
+    font-size: 12px;
+    white-space: nowrap;
+}
+.mark.mark-player { --accent: #c4650f; } /* orange: turns a bot back into a player */
+@media (prefers-color-scheme: dark) {
+    .mark.mark-player { --accent: #f0a04b; }
+}
+.marking tbody { user-select: none; }
+.marking tbody tr:hover .mark { display: block; }
+
+/* ---- players list ---- */
+
+.dominant { display: inline-flex; align-items: baseline; gap: 8px; }
+.dominant .share { color: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums; }

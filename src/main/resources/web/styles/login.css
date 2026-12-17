@@ -1,0 +1,17 @@
+/* The login form shown while a password is set. */
+
+.login { display: flex; justify-content: center; padding-top: 64px; }
+.login-card {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    width: 340px;
+    padding: 24px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+}
+.login-card h2 { margin: 0; }
+.login-card p { margin: 0; color: var(--muted); }
+.login-card .error { color: var(--error); min-height: 1.2em; }
+.login-card .warning { color: var(--warning); font-size: 13px; }

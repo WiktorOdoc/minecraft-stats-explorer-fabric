@@ -38,6 +38,12 @@ public class StatPresentationService
     public record StatView(String category, String key, String stat, StatWindowType type,
                            long total, String totalFormatted, List<StatRow> rows) {}
 
+    /** The stat in which a player has the largest share of the server total. */
+    public record DominantStat(String category, String key, String stat, int value, long total) {}
+
+    /** One row of the players list: player | number of non-zero stats | dominant stat (null if they have none). */
+    public record PlayerSummary(String uuid, String name, PlayerKind kind, String skin, int stats, DominantStat dominant) {}
+
     private static final class Totals
     {
         long total;
@@ -116,6 +122,75 @@ public class StatPresentationService
         }
 
         return new StatView(category, key, displayName(key), type, total, format(type, total), rows);
+    }
+
+    /**
+     * Every player with their number of non-zero stats and their dominant stat: the one with the largest share of
+     * its server total, across all categories. Equal shares go to the higher value, then to the one found first.
+     */
+    public List<PlayerSummary> getPlayerSummaries(Collection<Player> players, Function<UUID, PlayerInfo> info)
+    {
+        // Server totals first: one map per category, filled in one pass over the stats players have.
+        List<Map<String, long[]>> totals = new ArrayList<>(Player.CATEGORIES.size());
+        for(String category : Player.CATEGORIES)
+        {
+            Map<String, long[]> byStat = new HashMap<>();
+            for(Player player : players)
+            {
+                for(Object2IntMap.Entry<String> entry : Object2IntMaps.fastIterable(player.getCategory(category)))
+                {
+                    byStat.computeIfAbsent(entry.getKey(), key -> new long[1])[0] += entry.getIntValue();
+                }
+            }
+            totals.add(byStat);
+        }
+
+        List<PlayerSummary> rows = new ArrayList<>(players.size());
+        for(Player player : players)
+        {
+            int count = 0;
+            String bestCategory = null;
+            String bestKey = null;
+            int bestValue = 0;
+            long bestTotal = 0;
+            double bestShare = 0;
+
+            for(int i = 0; i < Player.CATEGORIES.size(); i++)
+            {
+                String category = Player.CATEGORIES.get(i);
+                Map<String, long[]> categoryTotals = totals.get(i);
+                for(Object2IntMap.Entry<String> entry : Object2IntMaps.fastIterable(player.getCategory(category)))
+                {
+                    int value = entry.getIntValue();
+                    if(value == 0)
+                    {
+                        continue;
+                    }
+                    count++;
+                    long total = categoryTotals.get(entry.getKey())[0];
+                    if(value < 0 || total <= 0)
+                    {
+                        continue;
+                    }
+                    double share = (double) value / total;
+                    if(bestKey == null || share > bestShare || (share == bestShare && value > bestValue))
+                    {
+                        bestCategory = category;
+                        bestKey = entry.getKey();
+                        bestValue = value;
+                        bestTotal = total;
+                        bestShare = share;
+                    }
+                }
+            }
+
+            DominantStat dominant = bestKey == null ? null
+                    : new DominantStat(bestCategory, bestKey, displayName(bestKey), bestValue, bestTotal);
+            PlayerInfo playerInfo = info.apply(player.getUUID());
+            rows.add(new PlayerSummary(player.getUUID().toString(), playerInfo.name(), playerInfo.kind(), playerInfo.skin(),
+                    count, dominant));
+        }
+        return rows;
     }
 
     private String format(StatWindowType type, long value)

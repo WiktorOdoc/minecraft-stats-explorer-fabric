@@ -67,6 +67,32 @@ public class WebServer
     private static final String CONTENT_SECURITY_POLICY = "default-src 'none'; script-src 'self'; style-src 'self'; "
             + "img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 
+    /**
+     * The page's files in {@code src/main/resources/web}, served at the same paths. A jar's folders cannot be listed
+     * reliably, so every file is named here; a test checks that none is missing.
+     */
+    static final List<String> WEB_FILES = List.of(
+            "index.html",
+            "app.js",
+            "components/api.js",
+            "components/categoryView.js",
+            "components/dom.js",
+            "components/format.js",
+            "components/login.js",
+            "components/marking.js",
+            "components/player.js",
+            "components/playersView.js",
+            "components/routing.js",
+            "components/state.js",
+            "components/statView.js",
+            "components/table.js",
+            "components/ticking.js",
+            "styles/base.css",
+            "styles/layout.css",
+            "styles/login.css",
+            "styles/players.css",
+            "styles/table.css");
+
     private record StaticFile(byte[] content, String contentType) {}
 
     private final Gson gson = new Gson();
@@ -102,9 +128,10 @@ public class WebServer
 
     public void start() throws IOException
     {
-        staticFiles.put("/", loadResource("/web/index.html", "text/html; charset=utf-8"));
-        staticFiles.put("/app.js", loadResource("/web/app.js", "text/javascript; charset=utf-8"));
-        staticFiles.put("/style.css", loadResource("/web/style.css", "text/css; charset=utf-8"));
+        for(String file : WEB_FILES)
+        {
+            staticFiles.put(file.equals("index.html") ? "/" : "/" + file, loadResource("/web/" + file, contentType(file)));
+        }
         staticFiles.put("/favicon.png", loadResource("/assets/stats-explorer/icon.png", "image/png"));
 
         InetSocketAddress address = config.bindAddress().isEmpty()
@@ -201,7 +228,7 @@ public class WebServer
                     }
                 }
                 // Not "/api/stat": ad blockers' tracker lists (EasyPrivacy) block any URL containing "/api/stat?".
-                case "/api/category", "/api/ranking" ->
+                case "/api/category", "/api/ranking", "/api/players" ->
                 {
                     if(requireMethod(exchange, method, "GET") && requireSession(exchange))
                     {
@@ -394,8 +421,9 @@ public class WebServer
         String category = query.get(path.equals("/api/category") ? "name" : "category");
         String stat = query.get("key");
         boolean ranking = path.equals("/api/ranking");
-        if(category == null || !Player.isCategory(category)
-                || (ranking && (stat == null || stat.isEmpty() || stat.length() > 256)))
+        boolean playerList = path.equals("/api/players");
+        if(!playerList && (category == null || !Player.isCategory(category)
+                || (ranking && (stat == null || stat.isEmpty() || stat.length() > 256))))
         {
             sendError(exchange, 400, ranking ? "Unknown category or statistic" : "Unknown category");
             return;
@@ -405,7 +433,7 @@ public class WebServer
         acquireCpuSlot();
         try
         {
-            json = dataJson(snapshot, ranking, category, stat, query);
+            json = dataJson(snapshot, ranking, playerList, category, stat, query);
         }
         finally
         {
@@ -414,8 +442,8 @@ public class WebServer
         send(exchange, 200, JSON_TYPE, json, "no-store"); // not while holding a slot: the visitor may read slowly
     }
 
-    private byte[] dataJson(StatsRepository.Snapshot snapshot, boolean ranking, String category, String stat,
-                            Map<String, String> query)
+    private byte[] dataJson(StatsRepository.Snapshot snapshot, boolean ranking, boolean playerList, String category,
+                            String stat, Map<String, String> query)
     {
         boolean includeBots = !"0".equals(query.get("bots"));
 
@@ -440,15 +468,23 @@ public class WebServer
 
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("updated", snapshot.createdAt());
+        body.put("now", System.currentTimeMillis()); // with "updated": the snapshot's age, free of clock differences
         body.put("players", allPlayers.size() - botCount);
         body.put("bots", botCount);
         body.put("online", snapshot.online().size());
 
-        if(ranking)
+        if(ranking || playerList)
         {
             body.put("editing", config.allowEditing()); // not in the session, so open pages notice a change
-            body.put("view", presentation.getPlayerData(category, stat, players, info));
             body.put("onlinePlayers", snapshot.online().stream().map(Object::toString).toList());
+        }
+        if(playerList)
+        {
+            body.put("rows", presentation.getPlayerSummaries(players, info));
+        }
+        else if(ranking)
+        {
+            body.put("view", presentation.getPlayerData(category, stat, players, info));
         }
         else
         {
@@ -696,6 +732,14 @@ public class WebServer
             out.write(data);
         }
         return buffer.toByteArray();
+    }
+
+    private static String contentType(String file)
+    {
+        if(file.endsWith(".html")) return "text/html; charset=utf-8";
+        if(file.endsWith(".js")) return "text/javascript; charset=utf-8"; // modules load only with a JavaScript type
+        if(file.endsWith(".css")) return "text/css; charset=utf-8";
+        throw new IllegalArgumentException("No content type for " + file);
     }
 
     private static StaticFile loadResource(String path, String contentType) throws IOException

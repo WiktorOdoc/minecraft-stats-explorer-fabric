@@ -1,0 +1,46 @@
+// The page's address: #players, #<category> or #<category>/<stat>.
+
+// Same categories as the original Swing app.
+export const CATEGORIES = ['custom', 'mined', 'broken', 'dropped', 'used', 'crafted', 'picked_up', 'killed', 'killed_by'];
+
+/** The players list, routed like a category. */
+export const PLAYERS = 'players';
+
+export function statHash(category, statKey) {
+    return '#' + category + '/' + encodeURIComponent(statKey);
+}
+
+/** The current route, { category, stat }: stat is null for a category or the players list. */
+export function parseHash() {
+    let hash = '';
+    try {
+        hash = decodeURIComponent(location.hash.slice(1));
+    } catch {
+        // malformed hash: fall back to the default tab
+    }
+    const slash = hash.indexOf('/');
+    const category = slash < 0 ? hash : hash.slice(0, slash);
+    const stat = slash < 0 ? '' : hash.slice(slash + 1);
+    if (category === PLAYERS) return { category, stat: null };
+    if (!CATEGORIES.includes(category)) return { category: 'custom', stat: null };
+    return { category, stat: stat || null };
+}
+
+/** The API request for a route. */
+export function apiUrl(route, includeBots) {
+    const params = new URLSearchParams();
+    let path;
+    if (route.category === PLAYERS) {
+        path = '/api/players';
+    } else if (route.stat) {
+        path = '/api/ranking';
+        params.set('category', route.category);
+        params.set('key', route.stat);
+    } else {
+        path = '/api/category';
+        params.set('name', route.category);
+    }
+    if (!includeBots) params.set('bots', '0');
+    const query = params.toString();
+    return query ? `${path}?${query}` : path;
+}

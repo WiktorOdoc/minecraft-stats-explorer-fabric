@@ -1,0 +1,49 @@
+// What the page is showing right now, shared by all components.
+
+export const state = {
+    session: null,
+    route: null,       // { category, stat }
+    data: null,        // last API response for the current view
+    columns: [],
+    tbody: null,
+    totalElement: null,
+    sort: { key: 'total', dir: 'desc' },
+    filter: '',
+    filterText: () => '',
+    groupRows: null,   // splits the sorted rows into headed groups (the players list), or null for one plain list
+    online: new Set(),
+    requestId: 0,
+    refreshTimer: null,
+    retryTimer: null,
+    lockTimer: null,
+    shiftHeld: false,  // left Shift, which shows the mark buttons
+    stale: false,      // the table needs a reload when Shift is released
+    lastMark: null,    // { uuid, time }
+    rowElements: new Map(), // uuid -> { tr, row } of the rows shown
+    tickBase: 0,       // performance.now() at the moment the stats were captured
+    tickingRows: 0,    // online players among the rows, whose ticking stats grow
+    lastTick: -1,
+    ticker: null,
+};
+
+/**
+ * Filled in by app.js, so components can reload the data or show the login form without importing app.js
+ * (which imports them).
+ */
+export const actions = {
+    load: () => {},
+    showApp: () => {},
+    showLogin: (/* message */) => {},
+};
+
+/** The rows of the current table: a ranking's players, or the rows of a category or the players list. */
+export function currentRows() {
+    if (!state.data) return [];
+    return state.data.view ? state.data.view.rows : state.data.rows;
+}
+
+/** The API said the session is gone: back to the login form. */
+export function sessionExpired() {
+    state.session.authenticated = false;
+    actions.showLogin('Your session has expired. Please log in again.');
+}

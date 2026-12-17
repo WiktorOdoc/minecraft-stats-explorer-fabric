@@ -22,6 +22,8 @@ in singleplayer.
 ## Using the page
 
 - Pick a category, then click a statistic to see its ranking. Click a column header to sort.
+- **Players** lists everyone, online players first, with how many statistics they have and their dominant statistic:
+  the one where they hold the largest share of the server total.
 - **Bots** shows or hides bots. While they are hidden, records and totals only count real players.
 - **Live** keeps the page updated.
 - A gray square instead of a head means the skin is still loading. New names and skins can take a few minutes on a

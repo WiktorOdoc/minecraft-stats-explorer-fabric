@@ -24,6 +24,39 @@ class StatPresentationServiceTest {
             new StatPresentationService.PlayerInfo(names.get(uuid), uuid.equals(steveId) ? PlayerKind.BOT : PlayerKind.PLAYER,
                     uuid.equals(alexId) ? "abcdef0123456789" : null);
 
+    @Test
+    void playerSummariesCountNonZeroStatsAndPickTheLargestShare() {
+        List<StatPresentationService.PlayerSummary> rows = service.getPlayerSummaries(players(), info);
+        StatPresentationService.PlayerSummary alex = rows.get(0);
+        StatPresentationService.PlayerSummary steve = rows.get(1);
+
+        // Alex: jump 10 of 40 (25%) and play_time, which only Alex has (100%).
+        assertEquals(2, alex.stats());
+        assertEquals("minecraft:play_time", alex.dominant().key());
+        assertEquals("play_time", alex.dominant().stat());
+        assertEquals("custom", alex.dominant().category());
+        // Steve: deaths is 0, so it neither counts nor can be dominant.
+        assertEquals(1, steve.stats());
+        assertEquals("minecraft:jump", steve.dominant().key());
+        assertEquals(30, steve.dominant().value());
+        assertEquals(40, steve.dominant().total());
+    }
+
+    @Test
+    void anEqualShareGoesToTheHigherValueAndNoStatsMeansNoDominantStat() {
+        Player solo = new Player(alexId);
+        solo.put("custom", "minecraft:jump", 5);           // 100%
+        solo.put("mined", "minecraft:stone", 500);         // 100%, higher value
+        Player empty = new Player(steveId);
+        empty.put("custom", "minecraft:deaths", 0);
+
+        List<StatPresentationService.PlayerSummary> rows = service.getPlayerSummaries(List.of(solo, empty), info);
+        assertEquals("mined", rows.get(0).dominant().category());
+        assertEquals("minecraft:stone", rows.get(0).dominant().key());
+        assertEquals(0, rows.get(1).stats());
+        assertNull(rows.get(1).dominant());
+    }
+
     private List<Player> players() {
         Player alex = new Player(alexId);
         alex.put("custom", "minecraft:jump", 10);

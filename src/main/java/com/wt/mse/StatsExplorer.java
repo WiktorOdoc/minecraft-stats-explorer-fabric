@@ -35,6 +35,9 @@ import org.slf4j.LoggerFactory;
 
 import javax.net.ssl.SSLContext;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.LongSupplier;
 
@@ -62,6 +65,7 @@ public class StatsExplorer implements ModInitializer
 
     private static void start(MinecraftServer server)
     {
+        List<Runnable> cleanup = new ArrayList<>(); // stops what was started, if a later step fails
         try
         {
             Path configDirectory = FabricLoader.getInstance().getConfigDir().resolve(MOD_ID);
@@ -97,9 +101,11 @@ public class StatsExplorer implements ModInitializer
             SkinService skins = new SkinService(cacheDirectory.resolve("skins"), SkinService.mojangDownloader(),
                     SKIN_DOWNLOAD_DELAY_MS, clock);
             skins.start();
+            cleanup.add(skins::stop);
             profiles.knownSkins().forEach(skins::request); // heads from the disk cache are ready before anyone asks
             profiles.setSkinListener(skins::request);
             profiles.start();
+            cleanup.add(profiles::stop);
 
             StatsRepository stats = new StatsRepository(server.getWorldPath(LevelResource.PLAYER_STATS_DIR),
                     new MinecraftLiveStats(server), new StatsFileService(), new PlayerStatsParser(),
@@ -110,25 +116,35 @@ public class StatsExplorer implements ModInitializer
                         skins.request(SkinService.CLASSIC_STEVE); // on every refresh, so a failed download is retried
                         profiles.track(players, online);
                     });
+            cleanup.add(stats::close);
             stats.refreshNow(); // first load, in the background
 
-            WebServer webServer = passwordReadable ? startWebServer(config, configDirectory, stats, profiles, skins, auth) : null;
-            runtime = new ExplorerRuntime(config, stats, profiles, skins, auth, webServer);
-
-            if(webServer != null && config.allowEditing() && !passwords.isSet())
-            {
-                LOGGER.warn("web.allow-editing is on and no password is set: everyone who can open the page can mark "
-                        + "players as bots. Set a password with /mse setpassword, or turn editing off when you are done.");
-            }
-            if(webServer != null && passwords.isSet() && runtime.shouldWarnInsecure())
-            {
-                LOGGER.warn("A password is set but HTTPS is off: the password and session cookie are sent unencrypted. "
-                        + "Set https.enabled=true in {} or use an HTTPS reverse proxy (or web.http-warnings=false to hide this).", configDirectory.resolve(ModConfig.FILE_NAME));
-            }
+            // Off the server thread: generating a self-signed certificate runs keytool, which can take a while.
+            CompletableFuture<WebServer> webServer = !passwordReadable ? CompletableFuture.completedFuture(null)
+                    : CompletableFuture.supplyAsync(() -> startWebServer(config, configDirectory, stats, profiles, skins, auth),
+                            task -> Thread.ofPlatform().daemon().name("stats-explorer-web-start").start(task));
+            ExplorerRuntime started = new ExplorerRuntime(config, stats, profiles, skins, auth, webServer);
+            webServer.thenAccept(web -> { if(web != null) warnAboutSettings(started, passwords, configDirectory); });
+            runtime = started; // last: nothing after this can fail
         }
         catch(Exception e)
         {
             LOGGER.error("Stats Explorer failed to start", e);
+            cleanup.reversed().forEach(Runnable::run);
+        }
+    }
+
+    private static void warnAboutSettings(ExplorerRuntime runtime, PasswordStore passwords, Path configDirectory)
+    {
+        if(runtime.config().allowEditing() && !passwords.isSet())
+        {
+            LOGGER.warn("web.allow-editing is on and no password is set: everyone who can open the page can mark "
+                    + "players as bots. Set a password with /mse setpassword, or turn editing off when you are done.");
+        }
+        if(passwords.isSet() && runtime.shouldWarnInsecure())
+        {
+            LOGGER.warn("A password is set but HTTPS is off: the password and session cookie are sent unencrypted. "
+                    + "Set https.enabled=true in {} or use an HTTPS reverse proxy (or web.http-warnings=false to hide this).", configDirectory.resolve(ModConfig.FILE_NAME));
         }
     }
 

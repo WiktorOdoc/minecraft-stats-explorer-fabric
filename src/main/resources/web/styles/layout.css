@@ -1,0 +1,72 @@
+/* The top bar, the tabs and the heading above each table. */
+
+.topbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 24px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+}
+.topbar h1 { margin: 0; font-size: 20px; }
+.topbar-right { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.status { color: var(--muted); font-size: 13px; }
+.live-toggle { display: flex; align-items: center; gap: 4px; cursor: pointer; }
+
+main { padding: 0 24px 32px; max-width: 1400px; margin: 0 auto; }
+
+/* ---- tabs ---- */
+
+.tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin: 16px 0;
+    border-bottom: 1px solid var(--border);
+}
+.tabs a {
+    padding: 8px 14px;
+    border-radius: 6px 6px 0 0;
+    color: var(--muted);
+    border: 1px solid transparent;
+    border-bottom: none;
+    margin-bottom: -1px;
+}
+.tabs a:hover { text-decoration: none; color: var(--text); }
+.tabs a.active {
+    color: var(--text);
+    background: var(--surface);
+    border-color: var(--border);
+    font-weight: 600;
+}
+
+/* The players list stands apart from the stat categories: accent coloured, with a divider after it. */
+.tabs a.tab-players { color: var(--accent); font-weight: 600; }
+.tabs a.tab-players.active {
+    color: var(--accent-text);
+    background: var(--accent);
+    border-color: var(--accent);
+}
+.tab-divider {
+    align-self: center;
+    width: 1px;
+    height: 20px;
+    margin: 0 8px;
+    background: var(--border);
+}
+
+/* ---- view heading ---- */
+
+.view-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 12px;
+}
+.view-header h2 { margin: 0; font-size: 20px; }
+.back-link { display: inline-block; margin-bottom: 8px; }
+.total { margin-top: 12px; font-weight: 600; text-align: center; }

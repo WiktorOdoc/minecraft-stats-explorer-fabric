@@ -175,10 +175,45 @@ class WebServerTest {
         assertEquals(1, json(get("/api/ranking?category=custom&key=jump&bots=0", null))
                 .getAsJsonObject("view").getAsJsonArray("rows").size());
 
+        // Players list: non-zero stats and the stat with the largest share of its total.
+        JsonObject playerList = json(get("/api/players", null));
+        assertEquals(STEVE.toString(), playerList.getAsJsonArray("onlinePlayers").get(0).getAsString());
+        Map<String, JsonObject> summaries = new java.util.HashMap<>();
+        playerList.getAsJsonArray("rows").forEach(e -> summaries.put(e.getAsJsonObject().get("uuid").getAsString(), e.getAsJsonObject()));
+        assertEquals(2, summaries.get(ALEX.toString()).get("stats").getAsInt());
+        assertEquals("minecraft:walk_one_cm", summaries.get(ALEX.toString()).getAsJsonObject("dominant").get("key").getAsString());
+        JsonObject steveDominant = summaries.get(STEVE.toString()).getAsJsonObject("dominant");
+        assertEquals("minecraft:jump", steveDominant.get("key").getAsString());
+        assertEquals(31, steveDominant.get("value").getAsInt());
+        assertEquals(41, steveDominant.get("total").getAsInt());
+        assertEquals(1, json(get("/api/players?bots=0", null)).getAsJsonArray("rows").size());
+
         assertEquals(400, get("/api/category?name=nope", null).statusCode());
         assertEquals(200, login("anything").statusCode()); // login is a no-op without a password
         assertEquals(405, client.send(HttpRequest.newBuilder(URI.create(base + "/api/category?name=custom"))
                 .POST(HttpRequest.BodyPublishers.noBody()).build(), HttpResponse.BodyHandlers.ofString()).statusCode());
+    }
+
+    @Test
+    void servesEveryFileOfThePage() throws Exception {
+        Path webDir = Path.of("src/main/resources/web");
+        java.util.List<String> onDisk;
+        try (var files = Files.walk(webDir)) {
+            onDisk = files.filter(Files::isRegularFile)
+                    .map(file -> webDir.relativize(file).toString().replace('\\', '/'))
+                    .sorted().toList();
+        }
+        assertEquals(onDisk, WebServer.WEB_FILES.stream().sorted().toList(),
+                "WebServer.WEB_FILES must list exactly the files in " + webDir);
+
+        start(false);
+        for (String file : WebServer.WEB_FILES) {
+            HttpResponse<String> response = get(file.equals("index.html") ? "/" : "/" + file, null);
+            assertEquals(200, response.statusCode(), file);
+            String type = response.headers().firstValue("Content-Type").orElse("");
+            assertTrue(type.startsWith(file.endsWith(".js") ? "text/javascript" : file.endsWith(".css") ? "text/css" : "text/html"),
+                    file + " served as " + type);
+        }
     }
 
     @Test
