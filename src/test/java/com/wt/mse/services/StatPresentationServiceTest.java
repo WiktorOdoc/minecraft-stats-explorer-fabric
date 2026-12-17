@@ -57,6 +57,51 @@ class StatPresentationServiceTest {
         assertNull(rows.get(1).dominant());
     }
 
+    @Test
+    void profileHasPlayTimeRecordsAndNotableStats() {
+        List<Player> players = players();
+        StatPresentationService.PlayerProfile alex = service.getPlayerProfile(players.get(0), players, info.apply(alexId));
+
+        assertEquals("Alex", alex.name());
+        assertEquals(2, alex.stats());
+        assertEquals(1, alex.records());                   // play_time; Steve has the jump record
+        assertEquals(72000, alex.playTime());
+        assertEquals("1 hr, 0 min, 0 sec", alex.playTimeFormatted());
+        assertEquals(2, alex.players());
+        assertEquals(List.of("minecraft:play_time", "minecraft:jump"),
+                alex.notable().stream().map(StatPresentationService.NotableStat::key).toList());
+        assertEquals(StatWindowType.TIME, alex.notable().get(0).type());
+        assertEquals(1, alex.notable().get(0).rank());
+        assertEquals(2, alex.notable().get(1).rank());
+    }
+
+    @Test
+    void notableStatsEndAtTheFirstOneOutsideTheTopTenPercentAfterTheFirstThree() {
+        UUID targetId = UUID.fromString("33333333-3333-4333-8333-333333333333");
+        Player target = new Player(targetId);
+        target.put("custom", "minecraft:a", 100); // 100%, rank 1
+        target.put("custom", "minecraft:b", 50);  // 50%, rank 1 shared
+        target.put("custom", "minecraft:c", 40);  // 40%, rank 2: among the first three, so shown anyway
+        target.put("custom", "minecraft:d", 30);  // 30%, rank 2: not in the top 10% of 10 players, so the list ends
+        target.put("custom", "minecraft:e", 20);  // 18%, rank 1: after the end, so not shown
+        List<Player> players = new java.util.ArrayList<>(List.of(target));
+        for (int i = 0; i < 9; i++) {
+            Player other = new Player(new UUID(0, i));
+            other.put("custom", "minecraft:e", 10);
+            if (i == 0) {
+                other.put("custom", "minecraft:b", 50);
+                other.put("custom", "minecraft:c", 60);
+                other.put("custom", "minecraft:d", 70);
+            }
+            players.add(other);
+        }
+
+        StatPresentationService.PlayerProfile profile = service.getPlayerProfile(target, players, info.apply(targetId));
+        assertEquals(List.of("minecraft:a", "minecraft:b", "minecraft:c"),
+                profile.notable().stream().map(StatPresentationService.NotableStat::key).toList());
+        assertEquals(3, profile.records()); // a, e, and b shared
+    }
+
     private List<Player> players() {
         Player alex = new Player(alexId);
         alex.put("custom", "minecraft:jump", 10);

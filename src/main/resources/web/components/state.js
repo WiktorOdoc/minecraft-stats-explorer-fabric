@@ -24,6 +24,7 @@ export const state = {
     tickingRows: 0,    // online players among the rows, whose ticking stats grow
     lastTick: -1,
     ticker: null,
+    viewTimer: null,   // a view's own timer (the profile's play time), stopped when the view changes
 };
 
 /**
@@ -39,6 +40,7 @@ export const actions = {
 /** The rows of the current table: a ranking's players, or the rows of a category or the players list. */
 export function currentRows() {
     if (!state.data) return [];
+    if (state.data.profile) return state.data.profile.notable;
     return state.data.view ? state.data.view.rows : state.data.rows;
 }
 

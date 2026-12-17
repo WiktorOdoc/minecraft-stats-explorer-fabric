@@ -1,5 +1,5 @@
-// Entry point: starts the page, follows the address (#players, #<category>, #<category>/<stat>) and loads the data
-// for it. Everything else is in components/.
+// Entry point: starts the page, follows the address (#players, #player/<uuid>, #<category>, #<category>/<stat>) and
+// loads the data for it. Everything else is in components/.
 
 import { api } from './components/api.js';
 import { CATEGORY_SORT, renderCategory } from './components/categoryView.js';
@@ -7,7 +7,8 @@ import { el, h, hideMessage, isAppVisible, isLive, showContentMessage, showMessa
 import { initLogin, showLogin } from './components/login.js';
 import { initMarking, isMarking } from './components/marking.js';
 import { PLAYERS_SORT, renderPlayers } from './components/playersView.js';
-import { apiUrl, CATEGORIES, parseHash, PLAYERS } from './components/routing.js';
+import { createProfileTab, openProfileTab, PROFILE_SORT, renderProfile } from './components/profileView.js';
+import { apiUrl, CATEGORIES, parseHash, PLAYERS, PROFILE } from './components/routing.js';
 import { actions, currentRows, sessionExpired, state } from './components/state.js';
 import { STAT_SORT, renderStat } from './components/statView.js';
 import { fillTable } from './components/table.js';
@@ -75,7 +76,7 @@ function showApp() {
     if (tabs.childElementCount === 0) {
         const players = h('a', { href: '#' + PLAYERS, className: 'tab-players', text: 'Players' });
         players.dataset.category = PLAYERS;
-        tabs.append(players, h('span', { className: 'tab-divider', 'aria-hidden': 'true' }));
+        tabs.append(players, createProfileTab(), h('span', { className: 'tab-divider', 'aria-hidden': 'true' }));
         for (const category of CATEGORIES) {
             const link = h('a', { href: '#' + category, text: category });
             link.dataset.category = category;
@@ -94,7 +95,10 @@ function route() {
     state.route = next;
     state.data = null;
     state.filter = '';
-    state.sort = { ...(next.category === PLAYERS ? PLAYERS_SORT : next.stat ? STAT_SORT : CATEGORY_SORT) };
+    state.sort = { ...(next.category === PLAYERS ? PLAYERS_SORT : next.category === PROFILE ? PROFILE_SORT
+        : next.stat ? STAT_SORT : CATEGORY_SORT) };
+    clearInterval(state.viewTimer);
+    if (next.category === PROFILE) openProfileTab(next.uuid);
 
     for (const link of el('tabs').children) {
         link.classList.toggle('active', link.dataset.category === next.category);
@@ -162,6 +166,7 @@ async function load() {
     updateStatus(body);
     try {
         if (current.category === PLAYERS) renderPlayers(firstRender);
+        else if (current.category === PROFILE) renderProfile();
         else if (current.stat) renderStat(firstRender);
         else renderCategory(firstRender);
     } catch (error) {

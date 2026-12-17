@@ -188,6 +188,16 @@ class WebServerTest {
         assertEquals(41, steveDominant.get("total").getAsInt());
         assertEquals(1, json(get("/api/players?bots=0", null)).getAsJsonArray("rows").size());
 
+        // A profile: Alex holds the walking record, not the jump one.
+        JsonObject alexProfile = json(get("/api/player?uuid=" + ALEX, null)).getAsJsonObject("profile");
+        assertEquals("Alex", alexProfile.get("name").getAsString());
+        assertEquals(1, alexProfile.get("records").getAsInt());
+        assertEquals(2, alexProfile.getAsJsonArray("notable").size());
+        // A bot's profile with bots hidden still compares the bot itself with the players.
+        assertEquals(2, json(get("/api/player?uuid=" + STEVE + "&bots=0", null)).getAsJsonObject("profile").get("players").getAsInt());
+        assertEquals(404, get("/api/player?uuid=" + UUID.randomUUID(), null).statusCode());
+        assertEquals(404, get("/api/player?uuid=nope", null).statusCode());
+
         assertEquals(400, get("/api/category?name=nope", null).statusCode());
         assertEquals(200, login("anything").statusCode()); // login is a no-op without a password
         assertEquals(405, client.send(HttpRequest.newBuilder(URI.create(base + "/api/category?name=custom"))
@@ -243,6 +253,14 @@ class WebServerTest {
         JsonObject jump = category.getAsJsonArray("rows").asList().stream().map(e -> e.getAsJsonObject())
                 .filter(row -> row.get("key").getAsString().equals("minecraft:jump")).findFirst().orElseThrow();
         assertEquals(STEVE_SKIN, jump.getAsJsonObject("holder").get("skin").getAsString());
+
+        // The profile's front view comes from the same skin, in both arm widths.
+        HttpResponse<byte[]> body = client.send(HttpRequest.newBuilder(URI.create(base + "/bodies/" + STEVE_SKIN + ".png")).build(),
+                HttpResponse.BodyHandlers.ofByteArray());
+        assertEquals(200, body.statusCode());
+        assertEquals(32, javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(body.body())).getHeight());
+        assertEquals(200, get("/bodies/" + STEVE_SKIN + "-slim.png", null).statusCode());
+        assertEquals(404, get("/bodies/0000000000000000000000.png", null).statusCode());
 
         assertEquals(404, get("/heads/0000000000000000000000.png", null).statusCode()); // not downloaded yet
         assertEquals(404, get("/heads/../profiles.json", null).statusCode());

@@ -1,6 +1,9 @@
 /* Players in tables: head, name, bot tag, online dot, mark buttons, and the players list's dominant stat. */
 
-.player { position: relative; display: inline-flex; align-items: center; gap: 10px; vertical-align: middle; }
+.player { position: relative; display: inline-flex; align-items: center; vertical-align: middle; }
+/* Head and name open the profile, but look like plain text: no link colour, no underline, only the hand cursor. */
+.player-link { display: inline-flex; align-items: center; gap: 10px; color: inherit; }
+.player-link:hover { text-decoration: none; }
 .head {
     flex: none;
     width: 24px;

@@ -1,0 +1,74 @@
+/* A player's profile: its tab, the card with skin and facts, and the trophy for records. */
+
+:root { --trophy: #c99a06; }
+@media (prefers-color-scheme: dark) {
+    :root { --trophy: #f2c94c; }
+}
+
+/* ---- the profile tab, beside "Players", with a close button ---- */
+
+.tab-profile {
+    display: inline-flex;
+    align-items: center;
+    border-radius: 6px 6px 0 0;
+    border: 1px solid transparent;
+    border-bottom: none;
+    margin-bottom: -1px;
+}
+.tabs .tab-profile a { padding: 8px 4px 8px 14px; border: none; margin: 0; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tab-profile.active { background: var(--surface); border-color: var(--border); }
+.tabs .tab-profile.active a { color: var(--text); font-weight: 600; }
+.tab-close {
+    padding: 0 10px 0 6px;
+    border: none;
+    background: none;
+    color: var(--muted);
+    font-size: 18px;
+    line-height: 1;
+}
+.tab-close:hover { color: var(--text); }
+
+/* ---- the card ---- */
+
+.profile-card {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 32px;
+    padding: 24px 32px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+}
+.profile-skin {
+    flex: none;
+    width: 96px;
+    height: 192px;
+    image-rendering: pixelated;
+}
+.skin-none { border-radius: 6px; background: var(--border); }
+svg.profile-skin { padding: 48px 0; } /* the robot head, centred where the body would be */
+
+.profile-info { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.profile-name { display: flex; align-items: center; gap: 10px; margin: 0; font-size: 26px; }
+.profile-name .tag { font-size: 12px; }
+.profile-uuid {
+    margin: 0;
+    color: var(--muted);
+    font-family: ui-monospace, Consolas, monospace;
+    font-size: 13px;
+    user-select: all; /* one click selects it for copying */
+}
+
+.profile-facts { display: flex; flex-wrap: wrap; gap: 16px 40px; margin: 16px 0 0; }
+.profile-facts dt { color: var(--muted); font-size: 13px; }
+.profile-facts dd { margin: 2px 0 0; font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+.profile-section { margin: 28px 0 12px; font-size: 18px; }
+
+/* ---- records ---- */
+
+.record { display: inline-flex; align-items: center; gap: 6px; }
+.trophy { display: inline-flex; }
+.trophy svg { width: 16px; height: 16px; fill: none; stroke: var(--trophy); stroke-width: 2; stroke-linecap: round; }
+.trophy svg .filled { fill: var(--trophy); stroke: none; }

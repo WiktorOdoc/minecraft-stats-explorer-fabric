@@ -1,4 +1,4 @@
-// The page's address: #players, #<category> or #<category>/<stat>.
+// The page's address: #players, #player/<uuid>, #<category> or #<category>/<stat>.
 
 // Same categories as the original Swing app.
 export const CATEGORIES = ['custom', 'mined', 'broken', 'dropped', 'used', 'crafted', 'picked_up', 'killed', 'killed_by'];
@@ -6,11 +6,20 @@ export const CATEGORIES = ['custom', 'mined', 'broken', 'dropped', 'used', 'craf
 /** The players list, routed like a category. */
 export const PLAYERS = 'players';
 
+/** A player's profile: #player/<uuid>. */
+export const PROFILE = 'player';
+
 export function statHash(category, statKey) {
     return '#' + category + '/' + encodeURIComponent(statKey);
 }
 
-/** The current route, { category, stat }: stat is null for a category or the players list. */
+export function profileHash(uuid) {
+    return '#' + PROFILE + '/' + uuid;
+}
+
+/**
+ * The current route, { category, stat, uuid }: stat is null except in a ranking, uuid is set only for a profile.
+ */
 export function parseHash() {
     let hash = '';
     try {
@@ -22,6 +31,7 @@ export function parseHash() {
     const category = slash < 0 ? hash : hash.slice(0, slash);
     const stat = slash < 0 ? '' : hash.slice(slash + 1);
     if (category === PLAYERS) return { category, stat: null };
+    if (category === PROFILE && stat) return { category, stat: null, uuid: stat };
     if (!CATEGORIES.includes(category)) return { category: 'custom', stat: null };
     return { category, stat: stat || null };
 }
@@ -32,6 +42,9 @@ export function apiUrl(route, includeBots) {
     let path;
     if (route.category === PLAYERS) {
         path = '/api/players';
+    } else if (route.category === PROFILE) {
+        path = '/api/player';
+        params.set('uuid', route.uuid);
     } else if (route.stat) {
         path = '/api/ranking';
         params.set('category', route.category);

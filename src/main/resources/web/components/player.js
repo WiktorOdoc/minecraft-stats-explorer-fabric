@@ -2,6 +2,7 @@
 
 import { h } from './dom.js';
 import { canEdit, markButton } from './marking.js';
+import { profileHash } from './routing.js';
 import { state } from './state.js';
 
 /** A player's name, or their UUID while the name is not known. */
@@ -27,18 +28,21 @@ function redrawPlayerCell(row) {
     if (shown) shown.tr.cells[0].replaceChildren(playerCell(row));
 }
 
-/** Head, name and bot tag. The head always comes first and has a fixed size, so names line up. */
+/**
+ * Head, name and bot tag, all one link to the player's profile. The head always comes first and has a fixed size,
+ * so names line up. The mark button goes beside the link, inside the returned element.
+ */
 export function nameNode(player) {
     const name = player.name
         ? h('span', { text: player.name })
         : h('span', { className: 'unknown', text: player.uuid, title: 'Name not known' });
 
-    const node = h('span', { className: 'player' }, headNode(player), name);
+    const link = h('a', { href: profileHash(player.uuid), className: 'player-link' }, headNode(player), name);
     if (player.kind === 'BOT') {
         name.classList.add('bot-name');
-        node.append(h('span', { className: 'tag', text: 'bot', title: 'Bot (e.g. a Carpet fake player)' }));
+        link.append(h('span', { className: 'tag', text: 'bot', title: 'Bot (e.g. a Carpet fake player)' }));
     }
-    return node;
+    return h('span', { className: 'player' }, link);
 }
 
 /** The skin's face (the classic Steve's, if there is none), a bot icon for made-up bots, or gray while it loads. */
@@ -51,16 +55,16 @@ function headNode(player) {
 }
 
 /** Version 3 UUIDs are offline-mode ones: no Mojang account, so no skin. */
-function isOfflineUuid(uuid) {
+export function isOfflineUuid(uuid) {
     return uuid.charAt(14) === '3';
 }
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
 /** A small outline robot head, drawn in the text colour. */
-function botIcon() {
+export function botIcon(className = 'head head-bot') {
     const svg = document.createElementNS(SVG_NS, 'svg');
-    svg.setAttribute('class', 'head head-bot');
+    svg.setAttribute('class', className);
     svg.setAttribute('viewBox', '0 0 24 24');
     svg.setAttribute('aria-hidden', 'true');
     const shapes = [

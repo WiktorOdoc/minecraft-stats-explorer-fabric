@@ -1,7 +1,8 @@
 // The sortable, filterable table every view is built on.
 //
 // A column is { key, label, type: 'text' | 'num', width, value(row), cell(row) }, optionally with sortKey (sort by
-// another column's key), alignLeft (a 'num' column shown left-aligned) and className (added to its cells).
+// another column's key), alignLeft (a 'num' column shown left-aligned), className (added to its cells) and
+// title(row) (the cell's tooltip).
 // The widths are fixed, so the columns keep their size whatever the rows hold.
 
 import { h } from './dom.js';
@@ -80,7 +81,9 @@ function appendRows(fragment, rows, columns) {
             state.rowElements.set(row.uuid, { tr, row });
         }
         for (const column of columns) {
-            tr.append(h('td', { className: cellClass(column) }, column.cell(row)));
+            const td = h('td', { className: cellClass(column) }, column.cell(row));
+            if (column.title) td.title = column.title(row);
+            tr.append(td);
         }
         fragment.append(tr);
     }

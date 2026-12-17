@@ -64,6 +64,7 @@ public class WebServer
     /** Some proxies (IIS) add the visitor's port, which differs on every connection. */
     private static final Pattern ADDRESS_WITH_PORT = Pattern.compile("^\\[(.+)]:\\d+$|^([^:]+):\\d+$");
     private static final String HEADS_PATH = "/heads/";
+    private static final String BODIES_PATH = "/bodies/";
     private static final String CONTENT_SECURITY_POLICY = "default-src 'none'; script-src 'self'; style-src 'self'; "
             + "img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 
@@ -82,6 +83,7 @@ public class WebServer
             "components/marking.js",
             "components/player.js",
             "components/playersView.js",
+            "components/profileView.js",
             "components/routing.js",
             "components/state.js",
             "components/statView.js",
@@ -91,6 +93,7 @@ public class WebServer
             "styles/layout.css",
             "styles/login.css",
             "styles/players.css",
+            "styles/profile.css",
             "styles/table.css");
 
     private record StaticFile(byte[] content, String contentType) {}
@@ -228,7 +231,7 @@ public class WebServer
                     }
                 }
                 // Not "/api/stat": ad blockers' tracker lists (EasyPrivacy) block any URL containing "/api/stat?".
-                case "/api/category", "/api/ranking", "/api/players" ->
+                case "/api/category", "/api/ranking", "/api/players", "/api/player" ->
                 {
                     if(requireMethod(exchange, method, "GET") && requireSession(exchange))
                     {
@@ -237,11 +240,11 @@ public class WebServer
                 }
                 default ->
                 {
-                    if(path.startsWith(HEADS_PATH))
+                    if(path.startsWith(HEADS_PATH) || path.startsWith(BODIES_PATH))
                     {
                         if(requireMethod(exchange, method, "GET") && requireSession(exchange))
                         {
-                            handleHead(exchange, path);
+                            handleSkinImage(exchange, path);
                         }
                         return;
                     }
@@ -420,20 +423,36 @@ public class WebServer
         Map<String, String> query = parseQuery(exchange.getRequestURI().getRawQuery());
         String category = query.get(path.equals("/api/category") ? "name" : "category");
         String stat = query.get("key");
-        boolean ranking = path.equals("/api/ranking");
-        boolean playerList = path.equals("/api/players");
-        if(!playerList && (category == null || !Player.isCategory(category)
-                || (ranking && (stat == null || stat.isEmpty() || stat.length() > 256))))
+        Player profilePlayer = null;
+        switch(path)
         {
-            sendError(exchange, 400, ranking ? "Unknown category or statistic" : "Unknown category");
-            return;
+            case "/api/category", "/api/ranking" ->
+            {
+                boolean ranking = path.equals("/api/ranking");
+                if(category == null || !Player.isCategory(category)
+                        || (ranking && (stat == null || stat.isEmpty() || stat.length() > 256)))
+                {
+                    sendError(exchange, 400, ranking ? "Unknown category or statistic" : "Unknown category");
+                    return;
+                }
+            }
+            case "/api/player" ->
+            {
+                profilePlayer = findPlayer(snapshot, query.get("uuid"));
+                if(profilePlayer == null)
+                {
+                    sendError(exchange, 404, "No such player");
+                    return;
+                }
+            }
+            default -> { } // the players list takes no parameters
         }
 
         byte[] json;
         acquireCpuSlot();
         try
         {
-            json = dataJson(snapshot, ranking, playerList, category, stat, query);
+            json = dataJson(snapshot, path, category, stat, profilePlayer, query);
         }
         finally
         {
@@ -442,12 +461,28 @@ public class WebServer
         send(exchange, 200, JSON_TYPE, json, "no-store"); // not while holding a slot: the visitor may read slowly
     }
 
-    private byte[] dataJson(StatsRepository.Snapshot snapshot, boolean ranking, boolean playerList, String category,
-                            String stat, Map<String, String> query)
+    /** The player with stats with this UUID, or null. */
+    private static Player findPlayer(StatsRepository.Snapshot snapshot, String uuid)
+    {
+        try
+        {
+            UUID wanted = UUID.fromString(Objects.requireNonNullElse(uuid, ""));
+            return snapshot.players().stream().filter(player -> player.getUUID().equals(wanted)).findFirst().orElse(null);
+        }
+        catch(IllegalArgumentException e)
+        {
+            return null;
+        }
+    }
+
+    /** @param profilePlayer the player whose profile is asked for ({@code /api/player}), otherwise null */
+    private byte[] dataJson(StatsRepository.Snapshot snapshot, String path, String category, String stat,
+                            Player profilePlayer, Map<String, String> query)
     {
         boolean includeBots = !"0".equals(query.get("bots"));
 
         // With bots hidden they are left out before anything is computed, so records and totals are players-only.
+        // A profile always includes its own player, even a bot.
         List<Player> allPlayers = snapshot.players();
         List<Player> players = new ArrayList<>(allPlayers.size());
         int botCount = 0;
@@ -458,7 +493,7 @@ public class WebServer
             {
                 botCount++;
             }
-            if(includeBots || !bot)
+            if(includeBots || !bot || player == profilePlayer)
             {
                 players.add(player);
             }
@@ -473,23 +508,28 @@ public class WebServer
         body.put("bots", botCount);
         body.put("online", snapshot.online().size());
 
-        if(ranking || playerList)
+        if(!path.equals("/api/category"))
         {
             body.put("editing", config.allowEditing()); // not in the session, so open pages notice a change
             body.put("onlinePlayers", snapshot.online().stream().map(Object::toString).toList());
         }
-        if(playerList)
+        switch(path)
         {
-            body.put("rows", presentation.getPlayerSummaries(players, info));
-        }
-        else if(ranking)
-        {
-            body.put("view", presentation.getPlayerData(category, stat, players, info));
-        }
-        else
-        {
-            body.put("category", category);
-            body.put("rows", presentation.generateData(category, players, info));
+            case "/api/players" -> body.put("rows", presentation.getPlayerSummaries(players, info));
+            case "/api/ranking" -> body.put("view", presentation.getPlayerData(category, stat, players, info));
+            case "/api/player" ->
+            {
+                UUID uuid = profilePlayer.getUUID();
+                body.put("profile", presentation.getPlayerProfile(profilePlayer, players, info.apply(uuid)));
+                // The front view uses the same skin as the head; the slim model only belongs to the player's own skin.
+                ProfileService.CachedProfile cached = profiles.getCached(uuid);
+                body.put("slim", profiles.getSkin(uuid) != null && cached != null && cached.slim());
+            }
+            default ->
+            {
+                body.put("category", category);
+                body.put("rows", presentation.generateData(category, players, info));
+            }
         }
 
         return gson.toJson(body).getBytes(StandardCharsets.UTF_8);
@@ -519,18 +559,39 @@ public class WebServer
         return hash != null && skins.head(hash) != null ? hash : null;
     }
 
-    /** {@code /heads/<texture hash>.png}: the 8×8 head of a skin. A hash's image never changes. */
-    private void handleHead(HttpExchange exchange, String path) throws IOException
+    /**
+     * {@code /heads/<texture hash>.png}: the 8×8 head of a skin; {@code /bodies/<texture hash>.png} and
+     * {@code /bodies/<texture hash>-slim.png}: its 16×32 front view. A hash's images never change.
+     */
+    private void handleSkinImage(HttpExchange exchange, String path) throws IOException
     {
-        String file = path.substring(HEADS_PATH.length());
-        String hash = file.endsWith(".png") ? file.substring(0, file.length() - 4) : "";
-        byte[] head = skins.head(hash); // null for anything that is not a valid hash
-        if(head == null)
+        boolean head = path.startsWith(HEADS_PATH);
+        String file = path.substring(head ? HEADS_PATH.length() : BODIES_PATH.length());
+        String name = file.endsWith(".png") ? file.substring(0, file.length() - 4) : "";
+        byte[] image;
+        if(head)
+        {
+            image = skins.head(name); // null for anything that is not a valid, loaded hash
+        }
+        else
+        {
+            boolean slim = name.endsWith("-slim");
+            acquireCpuSlot(); // drawn from the skin file on every request
+            try
+            {
+                image = skins.body(slim ? name.substring(0, name.length() - "-slim".length()) : name, slim);
+            }
+            finally
+            {
+                cpuSlots.release();
+            }
+        }
+        if(image == null)
         {
             sendError(exchange, 404, "Not found");
             return;
         }
-        send(exchange, 200, "image/png", head, "private, max-age=31536000, immutable");
+        send(exchange, 200, "image/png", image, "private, max-age=31536000, immutable");
     }
 
     // ---- helpers ----

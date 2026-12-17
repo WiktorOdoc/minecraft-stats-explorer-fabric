@@ -293,6 +293,89 @@ public class SkinService
         return out.toByteArray();
     }
 
+    /**
+     * The whole skin seen from the front (16×32 PNG), for skins whose head is loaded; null otherwise. Drawn from the
+     * skin file on every call and not kept, to save memory: browsers keep the image themselves. Like {@link #head},
+     * it never starts a download.
+     *
+     * @param slim draw 3-pixel arms (the slim model) instead of 4-pixel ones
+     */
+    public byte[] body(String hash, boolean slim)
+    {
+        if(hash == null || !heads.containsKey(hash)) // also rejects anything that is not a valid, downloaded hash
+        {
+            return null;
+        }
+        try
+        {
+            return renderBody(Files.readAllBytes(skinDirectory.resolve(hash + ".png")), slim);
+        }
+        catch(IOException | RuntimeException | LinkageError e)
+        {
+            LOGGER.debug("Could not draw the body of skin {}: {}", hash, e.toString());
+            return null;
+        }
+    }
+
+    /**
+     * Draws the front of the head, body, arms and legs as the game shows them, each with its outer layer on top.
+     * Old 64×32 skins have no separate left limbs or outer layers (besides the hat): their left arm and leg are the
+     * right ones mirrored. The player's right side is on the viewer's left.
+     */
+    static byte[] renderBody(byte[] skinPng, boolean slim) throws IOException
+    {
+        BufferedImage skin = ImageIO.read(memoryStream(skinPng));
+        if(skin == null)
+        {
+            throw new IOException("unreadable PNG");
+        }
+        boolean legacy = skin.getHeight() == 32;
+        int arm = slim ? 3 : 4;
+
+        BufferedImage body = new BufferedImage(16, 32, BufferedImage.TYPE_INT_ARGB);
+        // Each part: front face x, y, width, height; outer layer x, y; where it goes x, y; mirrored; outer layer drawn
+        drawPart(skin, body, 8, 8, 8, 8, 40, 8, 4, 0, false, !legacy || !isFullyOpaque(skin, 32, 0, 32, 16)); // head, hat
+        drawPart(skin, body, 20, 20, 8, 12, 20, 36, 4, 8, false, !legacy);                                       // body
+        drawPart(skin, body, 44, 20, arm, 12, 44, 36, 4 - arm, 8, false, !legacy);                               // right arm
+        drawPart(skin, body, 4, 20, 4, 12, 4, 36, 4, 20, false, !legacy);                                        // right leg
+        if(legacy)
+        {
+            drawPart(skin, body, 44, 20, arm, 12, -1, -1, 12, 8, true, false);                                   // left arm
+            drawPart(skin, body, 4, 20, 4, 12, -1, -1, 8, 20, true, false);                                      // left leg
+        }
+        else
+        {
+            drawPart(skin, body, 36, 52, arm, 12, 52, 52, 12, 8, false, true);                                   // left arm
+            drawPart(skin, body, 20, 52, 4, 12, 4, 52, 8, 20, false, true);                                      // left leg
+        }
+
+        ByteArrayOutputStream out = new ByteArrayOutputStream(512);
+        try(ImageOutputStream output = new MemoryCacheImageOutputStream(out))
+        {
+            ImageIO.write(body, "png", output);
+        }
+        return out.toByteArray();
+    }
+
+    /** Copies one part's front face, always opaque like the game draws it, with its outer layer blended on top. */
+    private static void drawPart(BufferedImage skin, BufferedImage target, int x, int y, int width, int height,
+                                 int overlayX, int overlayY, int targetX, int targetY, boolean mirrored, boolean overlay)
+    {
+        for(int dy = 0; dy < height; dy++)
+        {
+            for(int dx = 0; dx < width; dx++)
+            {
+                int sx = mirrored ? width - 1 - dx : dx;
+                int pixel = skin.getRGB(x + sx, y + dy) | 0xFF000000;
+                if(overlay)
+                {
+                    pixel = blend(pixel, skin.getRGB(overlayX + sx, overlayY + dy));
+                }
+                target.setRGB(targetX + dx, targetY + dy, pixel);
+            }
+        }
+    }
+
     /** ImageIO would otherwise buffer streams in temporary files on disk. */
     private static ImageInputStream memoryStream(byte[] data)
     {

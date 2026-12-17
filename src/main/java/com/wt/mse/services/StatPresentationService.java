@@ -7,6 +7,7 @@ import it.unimi.dsi.fastutil.objects.Object2IntMaps;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -43,6 +44,30 @@ public class StatPresentationService
 
     /** One row of the players list: player | number of non-zero stats | dominant stat (null if they have none). */
     public record PlayerSummary(String uuid, String name, PlayerKind kind, String skin, int stats, DominantStat dominant) {}
+
+    /**
+     * One of a player's notable stats on their profile.
+     *
+     * @param rank 1 + how many players have a higher value
+     */
+    public record NotableStat(String category, String key, String stat, StatWindowType type, int value,
+                              String formatted, long total, int rank) {}
+
+    /**
+     * A player's profile page.
+     *
+     * @param stats   how many non-zero stats they have
+     * @param records how many server records they hold, shared ones included
+     * @param players how many players they were compared with (for "rank 3 of 45")
+     */
+    public record PlayerProfile(String uuid, String name, PlayerKind kind, String skin, int stats, int records,
+                                int playTime, String playTimeFormatted, int players, List<NotableStat> notable) {}
+
+    /** At most this many notable stats on a profile... */
+    static final int MAX_NOTABLE = 10;
+    /** ...of which this many are shown whatever the player's rank in them. */
+    static final int ALWAYS_NOTABLE = 3;
+    private static final String PLAY_TIME = "minecraft:play_time";
 
     private static final class Totals
     {
@@ -130,67 +155,119 @@ public class StatPresentationService
      */
     public List<PlayerSummary> getPlayerSummaries(Collection<Player> players, Function<UUID, PlayerInfo> info)
     {
-        // Server totals first: one map per category, filled in one pass over the stats players have.
-        List<Map<String, long[]>> totals = new ArrayList<>(Player.CATEGORIES.size());
-        for(String category : Player.CATEGORIES)
-        {
-            Map<String, long[]> byStat = new HashMap<>();
-            for(Player player : players)
-            {
-                for(Object2IntMap.Entry<String> entry : Object2IntMaps.fastIterable(player.getCategory(category)))
-                {
-                    byStat.computeIfAbsent(entry.getKey(), key -> new long[1])[0] += entry.getIntValue();
-                }
-            }
-            totals.add(byStat);
-        }
-
+        StatTotals totals = new StatTotals(players);
         List<PlayerSummary> rows = new ArrayList<>(players.size());
         for(Player player : players)
         {
-            int count = 0;
-            String bestCategory = null;
-            String bestKey = null;
-            int bestValue = 0;
-            long bestTotal = 0;
-            double bestShare = 0;
-
-            for(int i = 0; i < Player.CATEGORIES.size(); i++)
+            Candidate best = null;
+            for(Candidate candidate : candidates(player, totals))
             {
-                String category = Player.CATEGORIES.get(i);
-                Map<String, long[]> categoryTotals = totals.get(i);
-                for(Object2IntMap.Entry<String> entry : Object2IntMaps.fastIterable(player.getCategory(category)))
+                if(best == null || DOMINANCE.compare(candidate, best) < 0) // strictly: a tie keeps the one found first
                 {
-                    int value = entry.getIntValue();
-                    if(value == 0)
-                    {
-                        continue;
-                    }
-                    count++;
-                    long total = categoryTotals.get(entry.getKey())[0];
-                    if(value < 0 || total <= 0)
-                    {
-                        continue;
-                    }
-                    double share = (double) value / total;
-                    if(bestKey == null || share > bestShare || (share == bestShare && value > bestValue))
-                    {
-                        bestCategory = category;
-                        bestKey = entry.getKey();
-                        bestValue = value;
-                        bestTotal = total;
-                        bestShare = share;
-                    }
+                    best = candidate;
                 }
             }
-
-            DominantStat dominant = bestKey == null ? null
-                    : new DominantStat(bestCategory, bestKey, displayName(bestKey), bestValue, bestTotal);
+            DominantStat dominant = best == null ? null : new DominantStat(Player.CATEGORIES.get(best.categoryIndex()),
+                    best.key(), displayName(best.key()), best.value(), best.total());
             PlayerInfo playerInfo = info.apply(player.getUUID());
             rows.add(new PlayerSummary(player.getUUID().toString(), playerInfo.name(), playerInfo.kind(), playerInfo.skin(),
-                    count, dominant));
+                    countNonZero(player), dominant));
         }
         return rows;
+    }
+
+    /**
+     * One player's profile, compared with {@code players} (which must include them): play time, how many records
+     * they hold (shared ones too), and their notable stats. Those are their {@link #MAX_NOTABLE} most dominant stats,
+     * ordered as in the players list. The first {@link #ALWAYS_NOTABLE} always count; after that the list ends at the
+     * first stat where the player is not in the top 10% of {@code players} (rounded up), so on a 10-player server
+     * only records continue it. Rank 1 means the player holds the record, shared or not.
+     */
+    public PlayerProfile getPlayerProfile(Player player, Collection<Player> players, PlayerInfo info)
+    {
+        StatTotals totals = new StatTotals(players);
+
+        int records = 0;
+        for(int i = 0; i < Player.CATEGORIES.size(); i++)
+        {
+            for(Object2IntMap.Entry<String> entry : Object2IntMaps.fastIterable(player.getCategory(Player.CATEGORIES.get(i))))
+            {
+                if(entry.getIntValue() > 0 && entry.getIntValue() == totals.record(i, entry.getKey()))
+                {
+                    records++;
+                }
+            }
+        }
+
+        List<Candidate> byDominance = new ArrayList<>(candidates(player, totals));
+        byDominance.sort(DOMINANCE); // stable: a tie keeps the one found first, as in the players list
+        int topRanks = (players.size() + 9) / 10; // the top 10%, rounded up
+        List<NotableStat> notable = new ArrayList<>();
+        for(Candidate candidate : byDominance.subList(0, Math.min(MAX_NOTABLE, byDominance.size())))
+        {
+            String category = Player.CATEGORIES.get(candidate.categoryIndex());
+            int rank = 1; // ties share the better rank
+            for(Player other : players)
+            {
+                if(other.getCategory(category).getOrDefault(candidate.key(), 0) > candidate.value())
+                {
+                    rank++;
+                }
+            }
+            if(notable.size() >= ALWAYS_NOTABLE && rank > topRanks)
+            {
+                break; // the list ends at the first one outside the top 10%
+            }
+            StatWindowType type = classify(category, candidate.key());
+            notable.add(new NotableStat(category, candidate.key(), displayName(candidate.key()), type,
+                    candidate.value(), format(type, candidate.value()), candidate.total(), rank));
+        }
+
+        int playTime = player.getCategory("custom").getOrDefault(PLAY_TIME, 0);
+        return new PlayerProfile(player.getUUID().toString(), info.name(), info.kind(), info.skin(),
+                countNonZero(player), records, playTime, formattingService.formatTime(playTime), players.size(), notable);
+    }
+
+    /** A stat with a share of its server total. */
+    private record Candidate(int categoryIndex, String key, int value, long total, double share) {}
+
+    /** Larger share first, then the higher value. */
+    private static final Comparator<Candidate> DOMINANCE = Comparator.comparingDouble(Candidate::share).reversed()
+            .thenComparing(Comparator.comparingInt(Candidate::value).reversed());
+
+    /** The player's stats that have a share: a positive value and a positive server total. */
+    private static List<Candidate> candidates(Player player, StatTotals totals)
+    {
+        List<Candidate> candidates = new ArrayList<>();
+        for(int i = 0; i < Player.CATEGORIES.size(); i++)
+        {
+            for(Object2IntMap.Entry<String> entry : Object2IntMaps.fastIterable(player.getCategory(Player.CATEGORIES.get(i))))
+            {
+                int value = entry.getIntValue();
+                long total = totals.total(i, entry.getKey());
+                if(value > 0 && total > 0)
+                {
+                    candidates.add(new Candidate(i, entry.getKey(), value, total, (double) value / total));
+                }
+            }
+        }
+        return candidates;
+    }
+
+    private static int countNonZero(Player player)
+    {
+        int count = 0;
+        for(String category : Player.CATEGORIES)
+        {
+            for(Object2IntMap.Entry<String> entry : Object2IntMaps.fastIterable(player.getCategory(category)))
+            {
+                if(entry.getIntValue() != 0)
+                {
+                    count++;
+                }
+            }
+        }
+        return count;
     }
 
     private String format(StatWindowType type, long value)

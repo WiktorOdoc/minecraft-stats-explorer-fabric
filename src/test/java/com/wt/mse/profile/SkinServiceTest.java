@@ -77,6 +77,63 @@ public class SkinServiceTest {
     }
 
     @Test
+    void bodyIsTheWholeFrontWithSlimArmsAndMirroredOldLimbs() throws Exception {
+        BufferedImage skin = new BufferedImage(64, 64, BufferedImage.TYPE_INT_ARGB);
+        fill(skin, 8, 8, 8, 8, 0xFFFF0000);    // face: red
+        fill(skin, 20, 20, 8, 12, 0xFF00FF00); // body: green
+        fill(skin, 44, 20, 4, 12, 0xFF0000FF); // right arm: blue
+        fill(skin, 36, 52, 4, 12, 0xFFFFFF00); // left arm: yellow
+        fill(skin, 20, 36, 8, 1, 0xFF000000);  // jacket: a black line over the top of the body
+        BufferedImage body = image(SkinService.renderBody(png(skin), false));
+
+        assertEquals(16, body.getWidth());
+        assertEquals(32, body.getHeight());
+        assertEquals(0xFFFF0000, body.getRGB(7, 3));   // head
+        assertEquals(0xFF000000, body.getRGB(7, 8));   // body, under the jacket line
+        assertEquals(0xFF00FF00, body.getRGB(7, 9));   // body
+        assertEquals(0xFF0000FF, body.getRGB(0, 12));  // the right arm, on the viewer's left
+        assertEquals(0xFFFFFF00, body.getRGB(15, 12)); // the left arm
+
+        BufferedImage slim = image(SkinService.renderBody(png(skin), true));
+        assertEquals(0, slim.getRGB(0, 12) >>> 24);   // 3-pixel arms leave the outer column empty
+        assertEquals(0xFF0000FF, slim.getRGB(1, 12));
+
+        BufferedImage legacySkin = new BufferedImage(64, 32, BufferedImage.TYPE_INT_ARGB);
+        fill(legacySkin, 44, 20, 1, 12, 0xFF0000FF); // the right arm's outer column
+        BufferedImage legacy = image(SkinService.renderBody(png(legacySkin), false));
+        assertEquals(0xFF0000FF, legacy.getRGB(0, 12));  // right arm, outer column on the left
+        assertEquals(0xFF0000FF, legacy.getRGB(15, 12)); // left arm mirrored: outer column on the right
+    }
+
+    @Test
+    void bodyIsOnlyDrawnForLoadedSkins() throws Exception {
+        SkinService skins = new SkinService(dir, hash -> skinPng(64, 0xFFFF0000, 0), 0, clock::get);
+        assertNull(skins.body(HASH, false)); // not downloaded
+        skins.process(HASH);
+        assertNotNull(skins.body(HASH, false));
+        assertNotNull(skins.body(HASH, true));
+        assertNull(skins.body("../" + HASH, false));
+    }
+
+    private static void fill(BufferedImage image, int x, int y, int width, int height, int color) {
+        for (int dy = 0; dy < height; dy++) {
+            for (int dx = 0; dx < width; dx++) {
+                image.setRGB(x + dx, y + dy, color);
+            }
+        }
+    }
+
+    private static byte[] png(BufferedImage image) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        ImageIO.write(image, "png", out);
+        return out.toByteArray();
+    }
+
+    private static BufferedImage image(byte[] png) throws IOException {
+        return ImageIO.read(new ByteArrayInputStream(png));
+    }
+
+    @Test
     void acceptsOnlySkinSizedPngs() throws Exception {
         assertTrue(SkinService.isSkinImage(skinPng(64, 0xFFFF0000, 0)));
         assertTrue(SkinService.isSkinImage(skinPng(32, 0xFFFF0000, 0)));
