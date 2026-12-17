@@ -19,6 +19,8 @@ export const state = {
     shiftHeld: false,  // left Shift, which shows the mark buttons
     stale: false,      // the table needs a reload when Shift is released
     holdRender: false, // the profile's OG nick is being edited: refreshes wait
+    profileCategory: '', // the category of the profile's notable stats; '' for all
+    emptyText: 'No data yet.', // what the current table shows without rows
     lastMark: null,    // { uuid, time }
     rowElements: new Map(), // uuid -> { tr, row } of the rows shown
     tickBase: 0,       // performance.now() at the moment the stats were captured

@@ -64,7 +64,7 @@ public class WebServer
     /** Some proxies (IIS) add the visitor's port, which differs on every connection. */
     private static final Pattern ADDRESS_WITH_PORT = Pattern.compile("^\\[(.+)]:\\d+$|^([^:]+):\\d+$");
     private static final String HEADS_PATH = "/heads/";
-    private static final String BODIES_PATH = "/bodies/";
+    private static final String SKINS_PATH = "/skins/";
     private static final String CONTENT_SECURITY_POLICY = "default-src 'none'; script-src 'self'; style-src 'self'; "
             + "img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 
@@ -85,6 +85,7 @@ public class WebServer
             "components/playersView.js",
             "components/profileView.js",
             "components/routing.js",
+            "components/skinModel.js",
             "components/state.js",
             "components/statView.js",
             "components/table.js",
@@ -247,7 +248,7 @@ public class WebServer
                 }
                 default ->
                 {
-                    if(path.startsWith(HEADS_PATH) || path.startsWith(BODIES_PATH))
+                    if(path.startsWith(HEADS_PATH) || path.startsWith(SKINS_PATH))
                     {
                         if(requireMethod(exchange, method, "GET") && requireSession(exchange))
                         {
@@ -415,9 +416,6 @@ public class WebServer
         sendJson(exchange, 200, body);
     }
 
-    /** Longest OG name accepted, in characters. Minecraft names have at most 16; this leaves room for notes. */
-    static final int MAX_OG_NAME = 32;
-
     /** {@code {"uuid": "...", "name": "..."}}: sets the name the player was known by. An empty name removes it. */
     private void handleOgName(HttpExchange exchange) throws IOException
     {
@@ -433,9 +431,9 @@ public class WebServer
         }
 
         String name = stringField(request, "name");
-        if(!isValidOgName(name))
+        if(!ProfileService.isValidOgName(name))
         {
-            sendError(exchange, 400, "Expected a name of at most " + MAX_OG_NAME + " letters, digits, symbols or spaces");
+            sendError(exchange, 400, ProfileService.OG_NAME_RULES);
             return;
         }
         StatsRepository.Snapshot snapshot = stats.current();
@@ -450,27 +448,6 @@ public class WebServer
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("ogName", profiles.getOgName(player.getUUID())); // a JSON null when removed
         sendJson(exchange, 200, body);
-    }
-
-    /**
-     * At most {@link #MAX_OG_NAME} characters once trimmed, and only visible ones and spaces: no line breaks or other
-     * control characters, no invisible formatting ones (zero-width spaces, right-to-left overrides that would flip the
-     * text around it), no private-use or unassigned ones and no broken surrogate pairs. Empty is allowed: it removes
-     * the name.
-     */
-    static boolean isValidOgName(String name)
-    {
-        if(name == null)
-        {
-            return false;
-        }
-        String trimmed = name.strip();
-        return trimmed.codePointCount(0, trimmed.length()) <= MAX_OG_NAME && name.codePoints().allMatch(c -> switch(Character.getType(c))
-        {
-            case Character.CONTROL, Character.FORMAT, Character.SURROGATE, Character.PRIVATE_USE, Character.UNASSIGNED,
-                 Character.LINE_SEPARATOR, Character.PARAGRAPH_SEPARATOR -> false;
-            default -> true;
-        });
     }
 
     // ---- data endpoints ----
@@ -503,6 +480,12 @@ public class WebServer
             }
             case "/api/player" ->
             {
+                // category is optional: it narrows the notable stats down to that category
+                if(category != null && !Player.isCategory(category))
+                {
+                    sendError(exchange, 400, "Unknown category");
+                    return;
+                }
                 profilePlayer = findPlayer(snapshot, query.get("uuid"));
                 if(profilePlayer == null)
                 {
@@ -586,7 +569,8 @@ public class WebServer
             {
                 UUID uuid = profilePlayer.getUUID();
                 StatPresentationService.PlayerInfo playerInfo = info.apply(uuid);
-                body.put("profile", presentation.getPlayerProfile(profilePlayer, players, playerInfo, config.notableStats()));
+                body.put("profile", presentation.getPlayerProfile(profilePlayer, players,
+                        other -> profiles.kind(other) == PlayerKind.BOT, playerInfo, config.notableStats(), category));
                 // The front view uses the same skin as the head; the slim model only belongs to the player's own skin.
                 ProfileService.CachedProfile cached = profiles.getCached(uuid);
                 body.put("slim", profiles.getSkin(uuid) != null && cached != null && cached.slim());
@@ -634,32 +618,17 @@ public class WebServer
     }
 
     /**
-     * {@code /heads/<texture hash>.png}: the 8×8 head of a skin; {@code /bodies/<texture hash>.png} and
-     * {@code /bodies/<texture hash>-slim.png}: its 16×32 front view. A hash's images never change.
+     * {@code /heads/<texture hash>.png}: the 8×8 head of a skin; {@code /skins/<texture hash>.png}: the whole
+     * skin file, which the profile's 3D model is drawn from. A hash's images never change.
      */
     private void handleSkinImage(HttpExchange exchange, String path) throws IOException
     {
         boolean head = path.startsWith(HEADS_PATH);
-        String file = path.substring(head ? HEADS_PATH.length() : BODIES_PATH.length());
+        String file = path.substring(head ? HEADS_PATH.length() : SKINS_PATH.length());
         String name = file.endsWith(".png") ? file.substring(0, file.length() - 4) : "";
-        byte[] image;
-        if(head)
-        {
-            image = skins.head(name); // null for anything that is not a valid, loaded hash
-        }
-        else
-        {
-            boolean slim = name.endsWith("-slim");
-            acquireCpuSlot(); // drawn from the skin file on every request
-            try
-            {
-                image = skins.body(slim ? name.substring(0, name.length() - "-slim".length()) : name, slim);
-            }
-            finally
-            {
-                cpuSlots.release();
-            }
-        }
+        // Both null for anything that is not a valid, loaded hash. The whole skin is for the profile's 3D model,
+        // which the browser draws.
+        byte[] image = head ? skins.head(name) : skins.skinFile(name);
         if(image == null)
         {
             sendError(exchange, 404, "Not found");

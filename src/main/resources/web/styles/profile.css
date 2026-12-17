@@ -49,6 +49,44 @@
 .skin-none { border-radius: 6px; background: var(--border); }
 svg.profile-skin { padding: 48px 0; } /* the robot head, centred where the body would be */
 
+/* ---- the 3D skin (see skinModel.js) ---- */
+
+.profile-skin.skin3d {
+    position: relative;
+    width: 150px;
+    height: 260px;
+    perspective: 1000px;
+    cursor: grab;
+    touch-action: none; /* a drag turns the model instead of scrolling the page */
+    user-select: none;
+}
+.skin3d.dragging { cursor: grabbing; }
+.skin3d:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 6px; }
+.skin3d-model, .skin3d-part {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform-style: preserve-3d;
+}
+.skin3d-part { left: 0; top: 0; }
+.skin3d-face {
+    position: absolute;
+    box-sizing: content-box;
+    /* A transparent edge, so turned faces are smoothed at their borders instead of drawn as stairs. The texture
+       is already blown up with sharp pixels (skinModel.js), so the default smooth sampling keeps them crisp. */
+    border: 1px solid transparent;
+    background-clip: padding-box;
+    backface-visibility: hidden;
+    background-repeat: no-repeat;
+}
+/* Shading: each face direction is darkened by how far it is turned away (set from skinModel.js). */
+.skin3d-front { filter: brightness(var(--shade-front, 1)); }
+.skin3d-back { filter: brightness(var(--shade-back, 1)); }
+.skin3d-right { filter: brightness(var(--shade-right, 1)); }
+.skin3d-left { filter: brightness(var(--shade-left, 1)); }
+.skin3d-top { filter: brightness(var(--shade-top, 1)); }
+.skin3d-bottom { filter: brightness(var(--shade-bottom, 1)); }
+
 .profile-info { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .profile-name { display: flex; align-items: center; gap: 10px; margin: 0; font-size: 26px; }
 .profile-name .tag { font-size: 12px; }
@@ -76,7 +114,7 @@ svg.profile-skin { padding: 48px 0; } /* the robot head, centred where the body 
     align-self: flex-start;
     margin-left: auto;
 }
-.profile-namemc { font-size: 13px; white-space: nowrap; }
+.profile-links { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; font-size: 13px; white-space: nowrap; }
 
 /* ---- editing (web.allow-editing) ---- */
 

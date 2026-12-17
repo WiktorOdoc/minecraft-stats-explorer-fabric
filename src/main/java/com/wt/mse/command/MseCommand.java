@@ -7,6 +7,7 @@ import com.mojang.brigadier.suggestion.SuggestionsBuilder;
 import com.wt.mse.ExplorerRuntime;
 import com.wt.mse.model.Player;
 import com.wt.mse.profile.PlayerKind;
+import com.wt.mse.profile.ProfileService;
 import com.wt.mse.stats.StatsRepository;
 import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
@@ -24,7 +25,8 @@ import java.util.function.Supplier;
 
 /**
  * {@code /mse setpassword [password]}, {@code /mse reloadcache}, {@code /mse markbot <player>},
- * {@code /mse markplayer <player>} and {@code /mse bots}. Owner-level permission (op level 4, or the server console).
+ * {@code /mse markplayer <player>}, {@code /mse bots} and {@code /mse setognick <player> [ognick]}. Owner-level
+ * permission (op level 4, or the server console).
  */
 public final class MseCommand
 {
@@ -58,7 +60,17 @@ public final class MseCommand
                                 .executes(context -> mark(context.getSource(), runtime.get(),
                                         StringArgumentType.getString(context, "player"), false))))
                 .then(Commands.literal("bots")
-                        .executes(context -> listBots(context.getSource(), runtime.get()))));
+                        .executes(context -> listBots(context.getSource(), runtime.get())))
+                // Works whatever web.allow-editing says: the page's setting is about visitors, this is the owner.
+                .then(Commands.literal("setognick")
+                        .then(Commands.argument("player", StringArgumentType.word())
+                                .suggests((context, builder) -> suggestPlayers(runtime.get(), builder))
+                                .executes(context -> setOgName(context.getSource(), runtime.get(),
+                                        StringArgumentType.getString(context, "player"), ""))
+                                .then(Commands.argument("ognick", StringArgumentType.greedyString())
+                                        .executes(context -> setOgName(context.getSource(), runtime.get(),
+                                                StringArgumentType.getString(context, "player"),
+                                                StringArgumentType.getString(context, "ognick")))))));
     }
 
     /** Every player who has stats, by name (or UUID while the name is not known). */
@@ -99,12 +111,13 @@ public final class MseCommand
         return snapshot;
     }
 
-    private static int mark(CommandSourceStack source, ExplorerRuntime runtime, String target, boolean bot)
+    /** The player with stats called {@code target} (a name or a UUID), or null after telling the sender why not. */
+    private static UUID findPlayer(CommandSourceStack source, ExplorerRuntime runtime, String target)
     {
         StatsRepository.Snapshot snapshot = loadedStats(source, runtime);
         if(snapshot == null)
         {
-            return 0;
+            return null;
         }
 
         List<UUID> withStats = snapshot.players().stream().map(Player::getUUID).toList();
@@ -122,16 +135,24 @@ public final class MseCommand
         if(matches.isEmpty())
         {
             source.sendFailure(Component.literal("No player with stats is called " + target + "."));
-            return 0;
+            return null;
         }
         if(matches.size() > 1)
         {
             source.sendFailure(Component.literal("Several players are called " + target + ", use one of their UUIDs: "
                     + String.join(", ", matches.stream().map(UUID::toString).toList())));
+            return null;
+        }
+        return matches.getFirst();
+    }
+
+    private static int mark(CommandSourceStack source, ExplorerRuntime runtime, String target, boolean bot)
+    {
+        UUID uuid = findPlayer(source, runtime, target);
+        if(uuid == null)
+        {
             return 0;
         }
-
-        UUID uuid = matches.getFirst();
         String name = label(runtime, uuid);
         if(bot)
         {
@@ -144,6 +165,28 @@ public final class MseCommand
             runtime.profiles().markPlayer(uuid);
             source.sendSuccess(() -> Component.literal(name + " is now a real player."), false);
         }
+        return 1;
+    }
+
+    /** Sets the player's OG nick; an empty one removes it. */
+    private static int setOgName(CommandSourceStack source, ExplorerRuntime runtime, String target, String ogName)
+    {
+        if(!ProfileService.isValidOgName(ogName))
+        {
+            source.sendFailure(Component.literal(ProfileService.OG_NAME_RULES + "."));
+            return 0;
+        }
+        UUID uuid = findPlayer(source, runtime, target);
+        if(uuid == null)
+        {
+            return 0;
+        }
+
+        runtime.profiles().setOgName(uuid, ogName);
+        String name = label(runtime, uuid);
+        String saved = runtime.profiles().getOgName(uuid);
+        source.sendSuccess(() -> Component.literal(saved == null ? name + " no longer has an OG nick."
+                : name + "'s OG nick is now " + saved + "."), false);
         return 1;
     }
 

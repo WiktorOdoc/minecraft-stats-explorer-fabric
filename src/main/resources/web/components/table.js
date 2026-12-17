@@ -1,16 +1,17 @@
 // The sortable, filterable table every view is built on.
 //
 // A column is { key, label, type: 'text' | 'num', width, value(row), cell(row) }, optionally with sortKey (sort by
-// another column's key), alignLeft (a 'num' column shown left-aligned), className (added to its cells) and
-// title(row) (the cell's tooltip).
+// another column's key), alignLeft (a 'num' column shown left-aligned), className (added to its cells),
+// title(row) (the cell's tooltip) and header() (a control shown after the label, such as a drop-down list).
 // The widths are fixed, so the columns keep their size whatever the rows hold.
 
 import { h } from './dom.js';
 import { currentRows, state } from './state.js';
 
-/** Builds an empty table for these columns and makes it the current one. */
-export function buildTable(columns) {
+/** Builds an empty table for these columns and makes it the current one; emptyText is shown when it has no rows. */
+export function buildTable(columns, emptyText = 'No data yet.') {
     state.columns = columns;
+    state.emptyText = emptyText;
     const colgroup = h('colgroup');
     const headRow = h('tr');
     for (const column of columns) {
@@ -18,8 +19,10 @@ export function buildTable(columns) {
         col.style.width = column.width; // not a style attribute: the Content-Security-Policy blocks those
         colgroup.append(col);
         const th = h('th', { scope: 'col', text: column.label, className: cellClass(column) });
+        if (column.header) th.append(column.header());
         th.dataset.sortKey = column.sortKey || column.key;
-        th.addEventListener('click', () => {
+        th.addEventListener('click', event => {
+            if (event.target.closest('select, input, button')) return; // a control in the heading, not a sort
             const sortKey = column.sortKey || column.key;
             if (state.sort.key === sortKey) {
                 state.sort.dir = state.sort.dir === 'asc' ? 'desc' : 'asc';
@@ -67,7 +70,7 @@ export function fillTable(allRows) {
     if (rows.length === 0) {
         fragment.append(h('tr', {}, h('td', {
             className: 'empty', colspan: String(columns.length),
-            text: state.filter ? 'Nothing matches the filter.' : 'No data yet.',
+            text: state.filter ? 'Nothing matches the filter.' : state.emptyText,
         })));
     }
     state.tbody.replaceChildren(fragment);

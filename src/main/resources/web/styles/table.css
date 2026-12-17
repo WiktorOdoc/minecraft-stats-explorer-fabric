@@ -46,3 +46,17 @@ th.sorted-desc::after { content: " \25BC"; font-size: 10px; }
 tbody tr.group-row:hover { background: none; }
 
 .empty { padding: 24px; text-align: center; color: var(--muted); }
+
+/* A drop-down list in a column heading, such as the profile's category. */
+.th-select {
+    margin-left: 14px;
+    padding: 1px 4px;
+    font: inherit;
+    font-size: 13px;
+    font-weight: normal;
+    color: var(--text);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    cursor: pointer;
+}

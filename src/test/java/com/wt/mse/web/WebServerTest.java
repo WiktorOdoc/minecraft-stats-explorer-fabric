@@ -197,6 +197,10 @@ class WebServerTest {
         assertTrue(alexPage.get("mojang").getAsBoolean());
         assertFalse(alexPage.has("checked")); // Alex's name is from usercache.json, never confirmed
         assertFalse(alexProfile.has("ogName")); // left out until one is set
+        // The notable stats of one category only; Alex has only custom stats.
+        assertEquals(2, json(get("/api/player?uuid=" + ALEX + "&category=custom", null)).getAsJsonObject("profile").getAsJsonArray("notable").size());
+        assertEquals(0, json(get("/api/player?uuid=" + ALEX + "&category=mined", null)).getAsJsonObject("profile").getAsJsonArray("notable").size());
+        assertEquals(400, get("/api/player?uuid=" + ALEX + "&category=nope", null).statusCode());
         // A bot's profile with bots hidden still compares the bot itself with the players.
         assertEquals(2, json(get("/api/player?uuid=" + STEVE + "&bots=0", null)).getAsJsonObject("profile").get("players").getAsInt());
         assertEquals(404, get("/api/player?uuid=" + UUID.randomUUID(), null).statusCode());
@@ -258,13 +262,14 @@ class WebServerTest {
                 .filter(row -> row.get("key").getAsString().equals("minecraft:jump")).findFirst().orElseThrow();
         assertEquals(STEVE_SKIN, jump.getAsJsonObject("holder").get("skin").getAsString());
 
-        // The profile's front view comes from the same skin, in both arm widths.
-        HttpResponse<byte[]> body = client.send(HttpRequest.newBuilder(URI.create(base + "/bodies/" + STEVE_SKIN + ".png")).build(),
+        // The profile's 3D model is drawn from the whole skin file.
+        HttpResponse<byte[]> skin = client.send(HttpRequest.newBuilder(URI.create(base + "/skins/" + STEVE_SKIN + ".png")).build(),
                 HttpResponse.BodyHandlers.ofByteArray());
-        assertEquals(200, body.statusCode());
-        assertEquals(32, javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(body.body())).getHeight());
-        assertEquals(200, get("/bodies/" + STEVE_SKIN + "-slim.png", null).statusCode());
-        assertEquals(404, get("/bodies/0000000000000000000000.png", null).statusCode());
+        assertEquals(200, skin.statusCode());
+        assertEquals("image/png", skin.headers().firstValue("Content-Type").orElseThrow());
+        assertEquals(64, javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(skin.body())).getWidth());
+        assertEquals(404, get("/skins/0000000000000000000000.png", null).statusCode());
+        assertEquals(404, get("/skins/../profiles.json", null).statusCode());
 
         assertEquals(404, get("/heads/0000000000000000000000.png", null).statusCode()); // not downloaded yet
         assertEquals(404, get("/heads/../profiles.json", null).statusCode());
@@ -485,7 +490,7 @@ class WebServerTest {
                 .findFirst().orElseThrow();
         assertEquals("OldAlex", row.get("ogName").getAsString());
 
-        assertEquals(400, ogName("{\"uuid\":\"" + ALEX + "\",\"name\":\"" + "x".repeat(WebServer.MAX_OG_NAME + 1) + "\"}").statusCode());
+        assertEquals(400, ogName("{\"uuid\":\"" + ALEX + "\",\"name\":\"" + "x".repeat(com.wt.mse.profile.ProfileService.MAX_OG_NAME + 1) + "\"}").statusCode());
         assertEquals(400, ogName("{\"uuid\":\"" + ALEX + "\",\"name\":\"a\\nb\"}").statusCode());
         assertEquals(400, ogName("{\"uuid\":\"" + ALEX + "\"}").statusCode());
         assertEquals(400, ogName("{\"uuid\":\"" + ALEX + "\",\"name\":5}").statusCode());
@@ -501,11 +506,11 @@ class WebServerTest {
     void ogNamesAreOnlyVisibleCharacters() {
         for (String ok : new String[]{"", "  ", "Steve", "Ste ve_2", "<b>&\"'</b>", "Żółw", "名前", "🐢🐢", "x".repeat(32),
                 " " + "x".repeat(32) + " "}) {
-            assertTrue(WebServer.isValidOgName(ok), ok);
+            assertTrue(com.wt.mse.profile.ProfileService.isValidOgName(ok), ok);
         }
         for (String bad : new String[]{null, "x".repeat(33), "a\nb", "a\tb", "a\u0000b", "a\u202Eb", "a\u200Bb",
                 "a\u2028b", "a\uE000b", "a\uD800b", "a\u0378b"}) {
-            assertFalse(WebServer.isValidOgName(bad), String.valueOf(bad));
+            assertFalse(com.wt.mse.profile.ProfileService.isValidOgName(bad), String.valueOf(bad));
         }
     }
 

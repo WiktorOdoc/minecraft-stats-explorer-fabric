@@ -24,8 +24,9 @@ in singleplayer.
 - Pick a category, then click a statistic to see its ranking. Click a column header to sort.
 - **Players** lists everyone, online players first, with how many statistics they have and their dominant statistic:
   the one where they hold the largest share of the server total.
-- Click a player's name or head to open their profile: skin, play time, records held and their most notable
-  statistics (up to 15, set with `profile.notable-stats`), with a link to their NameMC page.
+- Click a player's name or head to open their profile: their skin in 3D (drag it to turn it), play time, records
+  held and their most notable statistics (up to 15, set with `profile.notable-stats`), with links to their NameMC and
+  laby.net pages.
 - **Bots** shows or hides bots. While they are hidden, records and totals only count real players.
 - **Live** keeps the page updated.
 - A gray square instead of a head means the skin is still loading. New names and skins can take a few minutes on a
@@ -49,7 +50,7 @@ them.
 ## OG nicks
 
 Someone who changed their name after they stopped playing shows up under the new one. With `web.allow-editing=true`,
-**Add OG nick** on their profile saves the name they were known by. It shows on the profile and when pointing at their
+**Add OG nick** on their profile saves the name they were known by; `/mse setognick` does the same without it. It shows on the profile and when pointing at their
 name in the tables, and the player filters find it. Save an empty one to remove it. It is kept in `profiles.json`.
 
 ## Commands
@@ -63,6 +64,7 @@ These need operator level 4 or the server console.
 | `/mse markbot <player>` | Marks a player (name or UUID) as a bot |
 | `/mse markplayer <player>` | Marks a bot as a real player |
 | `/mse bots` | Lists all bots |
+| `/mse setognick <player> <ognick>` | Sets a player's OG nick; without `<ognick>` it removes it |
 | `/mse reloadcache` | Updates all names and skins from Mojang |
 
 ## Configuration

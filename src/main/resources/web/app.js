@@ -9,6 +9,7 @@ import { initMarking, isMarking } from './components/marking.js';
 import { PLAYERS_SORT, renderPlayers } from './components/playersView.js';
 import { createProfileTab, openProfileTab, PROFILE_SORT, renderProfile } from './components/profileView.js';
 import { apiUrl, CATEGORIES, parseHash, PLAYERS, PROFILE } from './components/routing.js';
+import { isDraggingSkin } from './components/skinModel.js';
 import { actions, currentRows, sessionExpired, state } from './components/state.js';
 import { STAT_SORT, renderStat } from './components/statView.js';
 import { fillTable } from './components/table.js';
@@ -120,7 +121,7 @@ async function load() {
 
     let result;
     try {
-        result = await api(apiUrl(current, el('bots-toggle').checked));
+        result = await api(apiUrl(current, el('bots-toggle').checked, state.profileCategory));
     } catch (error) {
         if (requestId !== state.requestId) return;
         const reason = error && error.name === 'TimeoutError' ? 'the server did not answer'
@@ -154,9 +155,9 @@ async function load() {
         return;
     }
 
-    if (isMarking() || state.holdRender) {
-        // Rows must not move under the cursor while marking, or the click would hit someone else; and an OG nick
-        // being typed must not be thrown away.
+    if (isMarking() || state.holdRender || isDraggingSkin()) {
+        // Rows must not move under the cursor while marking, or the click would hit someone else; an OG nick being
+        // typed must not be thrown away; and the skin being turned must stay where it is.
         state.stale = true;
         scheduleRefresh();
         return;

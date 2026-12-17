@@ -60,7 +60,7 @@ class StatPresentationServiceTest {
     @Test
     void profileHasPlayTimeRecordsAndNotableStats() {
         List<Player> players = players();
-        StatPresentationService.PlayerProfile alex = service.getPlayerProfile(players.get(0), players, info.apply(alexId), 15);
+        StatPresentationService.PlayerProfile alex = service.getPlayerProfile(players.get(0), players, steveId::equals, info.apply(alexId), 15, null);
 
         assertEquals("Alex", alex.name());
         assertEquals(2, alex.stats());
@@ -96,10 +96,60 @@ class StatPresentationServiceTest {
             players.add(other);
         }
 
-        StatPresentationService.PlayerProfile profile = service.getPlayerProfile(target, players, info.apply(targetId), 10);
+        StatPresentationService.PlayerProfile profile = service.getPlayerProfile(target, players, uuid -> false, info.apply(targetId), 10, null);
         assertEquals(List.of("minecraft:a", "minecraft:b", "minecraft:c"),
                 profile.notable().stream().map(StatPresentationService.NotableStat::key).toList());
         assertEquals(3, profile.records()); // a, e, and b shared
+    }
+
+    @Test
+    void botsWithoutAStatDoNotWidenItsTopTenPercent() {
+        UUID targetId = UUID.fromString("33333333-3333-4333-8333-333333333333");
+        Player target = new Player(targetId);
+        target.put("custom", "minecraft:a", 100);
+        target.put("custom", "minecraft:b", 100);
+        target.put("custom", "minecraft:c", 100);
+        target.put("custom", "minecraft:d", 10); // rank 2: in the top 10% only if the 20 bots counted
+        List<Player> players = new java.util.ArrayList<>(List.of(target));
+        Player rival = new Player(new UUID(1, 0)); // a real player
+        rival.put("custom", "minecraft:d", 20);
+        players.add(rival);
+        java.util.Set<UUID> bots = new java.util.HashSet<>();
+        for (int i = 0; i < 20; i++) {
+            Player bot = new Player(new UUID(0, i));
+            bot.put("custom", "minecraft:jump", 1); // has stats, but not d
+            players.add(bot);
+            bots.add(bot.getUUID());
+        }
+
+        StatPresentationService.PlayerProfile asBots = service.getPlayerProfile(target, players, bots::contains, info.apply(targetId), 15, null);
+        assertEquals(3, asBots.notable().size()); // d is rank 2 of 2: not in the top 1
+        StatPresentationService.PlayerProfile asPlayers = service.getPlayerProfile(target, players, uuid -> false, info.apply(targetId), 15, null);
+        assertEquals(4, asPlayers.notable().size()); // rank 2 of 22 is in the top 3
+    }
+
+    @Test
+    void notableStatsCanBeOfOneCategory() {
+        UUID targetId = UUID.fromString("33333333-3333-4333-8333-333333333333");
+        Player target = new Player(targetId);
+        target.put("custom", "minecraft:jump", 100);  // 100%, but not mined
+        target.put("mined", "minecraft:stone", 50);   // 50%
+        target.put("mined", "minecraft:dirt", 10);    // 10%
+        target.put("mined", "minecraft:sand", 5);     // 5%, rank 2 of 2: the first three always show
+        target.put("mined", "minecraft:gravel", 1);   // 1%, rank 2 of 2: not in the top 10%, so the list ends
+        Player other = new Player(new UUID(0, 1));
+        other.put("mined", "minecraft:stone", 50);
+        other.put("mined", "minecraft:dirt", 90);
+        other.put("mined", "minecraft:sand", 95);
+        other.put("mined", "minecraft:gravel", 99);
+        List<Player> players = List.of(target, other);
+
+        StatPresentationService.PlayerProfile mined = service.getPlayerProfile(target, players, uuid -> false, info.apply(targetId), 15, "mined");
+        assertEquals(List.of("minecraft:stone", "minecraft:dirt", "minecraft:sand"),
+                mined.notable().stream().map(StatPresentationService.NotableStat::key).toList());
+        assertEquals(2, mined.records()); // records and the rest of the profile stay for all categories
+        StatPresentationService.PlayerProfile all = service.getPlayerProfile(target, players, uuid -> false, info.apply(targetId), 15, null);
+        assertEquals("minecraft:jump", all.notable().get(0).key());
     }
 
     private List<Player> players() {

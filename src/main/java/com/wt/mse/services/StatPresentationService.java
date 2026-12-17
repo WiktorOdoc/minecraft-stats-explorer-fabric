@@ -14,6 +14,7 @@ import java.util.Map;
 import java.util.TreeMap;
 import java.util.UUID;
 import java.util.function.Function;
+import java.util.function.Predicate;
 
 /**
  * Builds the data behind the web page's tables. Same calculations as the Swing version (server record, record holder,
@@ -188,10 +189,17 @@ public class StatPresentationService
      * One player's profile, compared with {@code players} (which must include them): play time, how many records
      * they hold (shared ones too), and their notable stats. Those are their {@code maxNotable} most dominant stats,
      * ordered as in the players list. The first {@link #ALWAYS_NOTABLE} always count; after that the list ends at the
-     * first stat where the player is not in the top 10% of {@code players} (rounded up), so on a 10-player server
-     * only records continue it. Rank 1 means the player holds the record, shared or not.
+     * first stat where the player is not in the top 10% (rounded up), so on a 10-player server only records continue
+     * it. Rank 1 means the player holds the record, shared or not.
+     * <p>
+     * The 10% is of the real players, and of only the bots that have the stat: a server's many bots with 0 in most
+     * stats would otherwise put nearly everyone in the top 10%.
+     *
+     * @param bots     which of {@code players} are bots
+     * @param category only notable stats of this category, or of all of them if null. Picked the same way either way.
      */
-    public PlayerProfile getPlayerProfile(Player player, Collection<Player> players, PlayerInfo info, int maxNotable)
+    public PlayerProfile getPlayerProfile(Player player, Collection<Player> players, Predicate<UUID> bots, PlayerInfo info,
+                                          int maxNotable, String category)
     {
         StatTotals totals = new StatTotals(players);
 
@@ -207,27 +215,41 @@ public class StatPresentationService
             }
         }
 
+        int onlyCategory = category == null ? -1 : Player.CATEGORIES.indexOf(category);
         List<Candidate> byDominance = new ArrayList<>(candidates(player, totals));
+        if(onlyCategory >= 0)
+        {
+            byDominance.removeIf(candidate -> candidate.categoryIndex() != onlyCategory);
+        }
         byDominance.sort(DOMINANCE); // stable: a tie keeps the one found first, as in the players list
-        int topRanks = (players.size() + 9) / 10; // the top 10%, rounded up
+        List<Boolean> isBot = players.stream().map(other -> bots.test(other.getUUID())).toList();
         List<NotableStat> notable = new ArrayList<>();
         for(Candidate candidate : byDominance.subList(0, Math.min(maxNotable, byDominance.size())))
         {
-            String category = Player.CATEGORIES.get(candidate.categoryIndex());
+            String statCategory = Player.CATEGORIES.get(candidate.categoryIndex());
             int rank = 1; // ties share the better rank
+            int compared = 0; // the players this rank is out of
+            int i = 0;
             for(Player other : players)
             {
-                if(other.getCategory(category).getOrDefault(candidate.key(), 0) > candidate.value())
+                int value = other.getCategory(statCategory).getOrDefault(candidate.key(), 0);
+                boolean bot = isBot.get(i++);
+                if(value > candidate.value())
                 {
                     rank++;
                 }
+                if(value != 0 || !bot)
+                {
+                    compared++;
+                }
             }
+            int topRanks = (compared + 9) / 10; // the top 10%, rounded up
             if(notable.size() >= ALWAYS_NOTABLE && rank > topRanks)
             {
                 break; // the list ends at the first one outside the top 10%
             }
-            StatWindowType type = classify(category, candidate.key());
-            notable.add(new NotableStat(category, candidate.key(), displayName(candidate.key()), type,
+            StatWindowType type = classify(statCategory, candidate.key());
+            notable.add(new NotableStat(statCategory, candidate.key(), displayName(candidate.key()), type,
                     candidate.value(), format(type, candidate.value()), candidate.total(), rank));
         }
 

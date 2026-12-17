@@ -253,9 +253,43 @@ public class ProfileService
         return profile == null ? null : profile.ogName();
     }
 
-    /** Sets the name the player was known by on the server. Null or blank removes it. */
+    /** Longest OG name accepted, in characters. Minecraft names have at most 16; this leaves room for notes. */
+    public static final int MAX_OG_NAME = 32;
+    public static final String OG_NAME_RULES = "An OG nick can have at most " + MAX_OG_NAME
+            + " letters, digits, symbols or spaces";
+
+    /**
+     * At most {@link #MAX_OG_NAME} characters once trimmed, and only visible ones and spaces: no line breaks or other
+     * control characters, no invisible formatting ones (zero-width spaces, right-to-left overrides that would flip the
+     * text around it), no private-use or unassigned ones and no broken surrogate pairs. Empty is allowed: it removes
+     * the name.
+     */
+    public static boolean isValidOgName(String name)
+    {
+        if(name == null)
+        {
+            return false;
+        }
+        String trimmed = name.strip();
+        return trimmed.codePointCount(0, trimmed.length()) <= MAX_OG_NAME && name.codePoints().allMatch(c -> switch(Character.getType(c))
+        {
+            case Character.CONTROL, Character.FORMAT, Character.SURROGATE, Character.PRIVATE_USE, Character.UNASSIGNED,
+                 Character.LINE_SEPARATOR, Character.PARAGRAPH_SEPARATOR -> false;
+            default -> true;
+        });
+    }
+
+    /**
+     * Sets the name the player was known by on the server. Null or blank removes it.
+     *
+     * @throws IllegalArgumentException if it breaks {@link #isValidOgName}'s rules
+     */
     public void setOgName(UUID uuid, String ogName)
     {
+        if(ogName != null && !isValidOgName(ogName))
+        {
+            throw new IllegalArgumentException(OG_NAME_RULES);
+        }
         String value = ogName == null || ogName.isBlank() ? null : ogName.strip();
         updateFlags(uuid, profile -> profile.withOgName(value)); // saved soon, like a bot mark: it cannot be looked up again
     }

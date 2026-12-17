@@ -7,7 +7,8 @@ import { el, h, isLive } from './dom.js';
 import { formatAgo, formatNumber, formatPercent, formatTicks } from './format.js';
 import { canEdit } from './marking.js';
 import { botIcon, isOfflineUuid } from './player.js';
-import { PLAYERS, PROFILE, profileHash, statHash } from './routing.js';
+import { CATEGORIES, PLAYERS, PROFILE, profileHash, statHash } from './routing.js';
+import { skinModel } from './skinModel.js';
 import { actions, sessionExpired, state } from './state.js';
 import { buildTable, fillTable } from './table.js';
 
@@ -17,7 +18,7 @@ const MAX_OG_NAME = 32;
 
 const COLUMNS = [
     {
-        key: 'stat', label: 'Statistic', type: 'text', width: '46%',
+        key: 'stat', label: 'Statistic', type: 'text', width: '46%', header: () => categoryPicker(),
         value: row => `${row.category}: ${row.stat}`,
         cell: row => h('a', { href: statHash(row.category, row.key), text: `${row.category}: ${row.stat}` }),
     },
@@ -56,6 +57,7 @@ export function createProfileTab() {
 export function openProfileTab(uuid) {
     if (tab.dataset.uuid !== uuid) {
         tab.dataset.uuid = uuid;
+        state.profileCategory = ''; // another player starts with all categories again
         tabLink.textContent = 'Player';
         tabLink.title = uuid;
     }
@@ -95,12 +97,13 @@ export function renderProfile() {
                     fact('Time played', playTime),
                     fact('Records', h('dd', { text: formatNumber(profile.records), title: 'Server records held, shared ones included' })),
                     fact('Total stats', h('dd', { text: formatNumber(profile.stats) })))),
-            // Top right, beside the name: the edit buttons, then NameMC.
+            // Top right, beside the name: the edit buttons, then NameMC with laby.net below it.
             h('div', { className: 'profile-corner' },
                 canEdit() ? editButtons(profile, ogLine) : null,
-                state.data.mojang ? nameMcLink(profile.uuid) : null)),
+                state.data.mojang ? profileLinks(profile.uuid) : null)),
         h('h3', { className: 'profile-section', text: 'Most notable statistics' }),
-        buildTable(COLUMNS));
+        buildTable(COLUMNS, state.profileCategory
+            ? `No ${state.profileCategory} statistics.` : 'No statistics yet.'));
     fillTable(profile.notable);
 
     // While they are online, play time counts up between refreshes, like on the rankings.
@@ -113,16 +116,32 @@ export function renderProfile() {
     }
 }
 
+/** Narrows the notable stats down to one category; they are picked the same way, among that category only. */
+function categoryPicker() {
+    const select = h('select', { className: 'th-select', 'aria-label': 'Category of the notable statistics' },
+        h('option', { value: '', text: 'ALL' }),
+        ...CATEGORIES.map(category => h('option', { value: category, text: category })));
+    select.value = state.profileCategory;
+    select.addEventListener('change', () => {
+        state.profileCategory = select.value;
+        actions.load();
+    });
+    return select;
+}
+
 function fact(label, value) {
     return h('div', {}, h('dt', { text: label }), value);
 }
 
-/** The player's NameMC page, in a new tab. */
-function nameMcLink(uuid) {
-    return h('a', {
-        className: 'profile-namemc', href: `https://namemc.com/profile/${uuid}`, target: '_blank',
-        rel: 'noopener noreferrer', text: 'NameMC ↗', title: 'Name history and skins on NameMC',
-    });
+/** The player's NameMC and laby.net pages, each in a new tab. */
+function profileLinks(uuid) {
+    return h('div', { className: 'profile-links' },
+        externalLink(`https://namemc.com/profile/${uuid}`, 'NameMC', 'Name history and skins on NameMC'),
+        externalLink(`https://laby.net/@${uuid}`, 'laby.net', 'Name history, skins and capes on laby.net'));
+}
+
+function externalLink(href, text, title) {
+    return h('a', { href, target: '_blank', rel: 'noopener noreferrer', text: `${text} ↗`, title });
 }
 
 /** When the name and skin were last confirmed; nothing for bots without a Mojang account. */
@@ -206,12 +225,9 @@ function resumeRefresh() {
     actions.load();
 }
 
-/** The front of the whole skin, the robot for bots with made-up names, or a gray figure while it loads. */
+/** The skin as a 3D model, the robot for bots with made-up names, or a gray figure while it loads. */
 function skinNode(profile) {
-    if (profile.skin) {
-        const file = state.data.slim ? `${profile.skin}-slim` : profile.skin;
-        return h('img', { className: 'profile-skin', src: `/bodies/${file}.png`, alt: '', width: '96', height: '192' });
-    }
+    if (profile.skin) return skinModel(profile.uuid, profile.skin, Boolean(state.data.slim));
     if (profile.kind === 'BOT' && isOfflineUuid(profile.uuid)) return botIcon('profile-skin head-bot');
     return h('span', { className: 'profile-skin skin-none', title: 'Skin not loaded yet' });
 }

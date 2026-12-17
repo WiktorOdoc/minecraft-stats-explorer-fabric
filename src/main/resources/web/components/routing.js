@@ -37,7 +37,8 @@ export function parseHash() {
 }
 
 /** The API request for a route. */
-export function apiUrl(route, includeBots) {
+/** @param profileCategory only for a profile: the category of the notable stats to show, or '' for all */
+export function apiUrl(route, includeBots, profileCategory = '') {
     const params = new URLSearchParams();
     let path;
     if (route.category === PLAYERS) {
@@ -45,6 +46,7 @@ export function apiUrl(route, includeBots) {
     } else if (route.category === PROFILE) {
         path = '/api/player';
         params.set('uuid', route.uuid);
+        if (profileCategory) params.set('category', profileCategory);
     } else if (route.stat) {
         path = '/api/ranking';
         params.set('category', route.category);
