@@ -203,9 +203,14 @@ public final class MseCommand
             return 0;
         }
 
-        runtime.profiles().setOgName(uuid, ogName);
+        boolean becameName = runtime.profiles().setOgName(uuid, ogName);
         String name = label(runtime, uuid);
         String saved = runtime.profiles().getOgName(uuid);
+        if(becameName)
+        {
+            source.sendSuccess(() -> Component.literal(name + " matches this UUID, so it is now their name."), false);
+            return 1;
+        }
         source.sendSuccess(() -> Component.literal(saved == null ? name + " no longer has an OG nick."
                 : name + "'s OG nick is now " + saved + "."), false);
         return 1;

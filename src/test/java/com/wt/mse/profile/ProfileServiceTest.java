@@ -519,6 +519,24 @@ class ProfileServiceTest {
     }
 
     @Test
+    void anOgNameThatHashesToANamelessOfflineUuidBecomesTheName() throws Exception {
+        UUID bot = UUID.nameUUIDFromBytes("OfflinePlayer:leaves2".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        ProfileService profiles = create();
+        assertFalse(profiles.setOgName(bot, "Leaves2")); // the wrong capitals: only an OG nick
+        assertNull(profiles.getName(bot));
+
+        assertTrue(profiles.setOgName(bot, " leaves2 "));
+        profiles.save();
+        ProfileService restarted = create();
+        restarted.load();
+        assertEquals("leaves2", restarted.getName(bot));
+        assertNull(restarted.getOgName(bot));
+
+        assertFalse(restarted.setOgName(bot, "leaves2")); // it has a name now, so this is an ordinary OG nick
+        assertEquals("leaves2", restarted.getOgName(bot));
+    }
+
+    @Test
     void cacheSurvivesRestart() {
         ProfileService profiles = create();
         apiResults.put(MOJANG_A, new NicknameService.Found("Steve", new SkinTextures.Skin(SKIN_A, true)));

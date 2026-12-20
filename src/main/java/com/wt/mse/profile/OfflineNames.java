@@ -22,6 +22,12 @@ final class OfflineNames
     {
     }
 
+    /** True if this is the offline-mode UUID of exactly this name (case matters). */
+    static boolean isNameOf(String name, UUID uuid)
+    {
+        return uuid.equals(UUID.nameUUIDFromBytes(("OfflinePlayer:" + name).getBytes(StandardCharsets.UTF_8)));
+    }
+
     /** The names, as they were hashed, of those {@code uuids} that come from a short name. */
     static Map<UUID, String> find(Set<UUID> uuids)
     {

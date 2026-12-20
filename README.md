@@ -54,6 +54,9 @@ Someone who changed their name after they stopped playing shows up under the new
 **Add OG nick** on their profile saves the name they were known by; `/mse setognick` does the same without it. It shows on the profile and when pointing at their
 name in the tables, and the player filters find it. Save an empty one to remove it. It is kept in `profiles.json`.
 
+For a player with no name and an offline-mode UUID, the mod checks whether what you enter is the name that UUID was
+made from (capitals matter). If it is, it becomes their name instead of an OG nick.
+
 ## Stats near the game's limit
 
 Minecraft cannot count a statistic past 2,147,483,647; it stays there. If you lower such a value in a player's stats

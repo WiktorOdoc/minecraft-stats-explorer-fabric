@@ -281,17 +281,27 @@ public class ProfileService
 
     /**
      * Sets the name the player was known by on the server. Null or blank removes it.
+     * <p>
+     * If the player has no name and {@code ogName} hashes to their offline-mode UUID, it is proven to be their name:
+     * it is saved as that, and no OG nick is kept. Returns true in that case.
      *
      * @throws IllegalArgumentException if it breaks {@link #isValidOgName}'s rules
      */
-    public void setOgName(UUID uuid, String ogName)
+    public boolean setOgName(UUID uuid, String ogName)
     {
         if(ogName != null && !isValidOgName(ogName))
         {
             throw new IllegalArgumentException(OG_NAME_RULES);
         }
         String value = ogName == null || ogName.isBlank() ? null : ogName.strip();
-        updateFlags(uuid, profile -> profile.withOgName(value)); // saved soon, like a bot mark: it cannot be looked up again
+        // Saved soon either way, like a bot mark: it cannot be looked up again.
+        if(value != null && getName(uuid) == null && OfflineNames.isNameOf(value, uuid))
+        {
+            updateFlags(uuid, profile -> profile.withName(value, profile.lastChecked(), Status.FOUND).withOgName(null));
+            return true;
+        }
+        updateFlags(uuid, profile -> profile.withOgName(value));
+        return false;
     }
 
     /** The UUIDs among {@code candidates} whose known name is {@code name}, ignoring case. */
