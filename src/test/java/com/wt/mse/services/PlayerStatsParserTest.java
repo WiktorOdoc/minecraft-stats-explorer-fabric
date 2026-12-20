@@ -32,9 +32,9 @@ class PlayerStatsParserTest {
         Player player = new Player(UUID.randomUUID());
         new PlayerStatsParser().loadFromJson(player, json);
 
-        assertEquals(120, player.getCategory("custom").getInt("minecraft:play_time"));
-        assertEquals(5, player.getCategory("custom").getInt("minecraft:jump"));
-        assertEquals(3, player.getCategory("mined").getInt("minecraft:stone"));
+        assertEquals(120, player.getCategory("custom").getLong("minecraft:play_time"));
+        assertEquals(5, player.getCategory("custom").getLong("minecraft:jump"));
+        assertEquals(3, player.getCategory("mined").getLong("minecraft:stone"));
     }
 
     @Test
@@ -42,7 +42,7 @@ class PlayerStatsParserTest {
         Player player = new Player(UUID.randomUUID());
         new PlayerStatsParser().loadFromJson(player, "{\"minecraft:killed\":{\"minecraft:zombie\":7}}");
 
-        assertEquals(7, player.getCategory("killed").getInt("minecraft:zombie"));
+        assertEquals(7, player.getCategory("killed").getLong("minecraft:zombie"));
     }
 
     @Test
@@ -51,7 +51,7 @@ class PlayerStatsParserTest {
         new PlayerStatsParser().loadFromJson(player, JsonParser.parseString(
                 "{\"stats\":{\"minecraft:used\":{\"minecraft:bow\":2,\"minecraft:odd\":\"x\"}},\"DataVersion\":5000}"));
 
-        assertEquals(2, player.getCategory("used").getInt("minecraft:bow"));
+        assertEquals(2, player.getCategory("used").getLong("minecraft:bow"));
         assertTrue(!player.getCategory("used").containsKey("minecraft:odd"));
         // Stat names are shared between players instead of copied.
         Player other = new Player(java.util.UUID.randomUUID());

@@ -59,7 +59,7 @@ public class PlayerStatsParser
                 continue;
             }
 
-            player.put(category, normalizeKey(entry.getKey()), primitive.getAsInt());
+            player.put(category, normalizeKey(entry.getKey()), primitive.getAsLong());
         }
     }
 

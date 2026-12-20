@@ -70,9 +70,9 @@ class StatsRepositoryTest {
         Files.setLastModifiedTime(file, FileTime.fromMillis(modifiedAt));
     }
 
-    private static int jumps(StatsRepository.Snapshot snapshot, UUID uuid) {
+    private static long jumps(StatsRepository.Snapshot snapshot, UUID uuid) {
         return snapshot.players().stream().filter(p -> p.getUUID().equals(uuid)).findFirst().orElseThrow()
-                .getCategory("custom").getOrDefault("minecraft:jump", 0);
+                .getCategory("custom").getOrDefault("minecraft:jump", 0L);
     }
 
     @Test

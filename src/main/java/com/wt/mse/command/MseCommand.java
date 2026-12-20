@@ -1,6 +1,7 @@
 package com.wt.mse.command;
 
 import com.mojang.brigadier.CommandDispatcher;
+import com.mojang.brigadier.arguments.LongArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.suggestion.Suggestions;
 import com.mojang.brigadier.suggestion.SuggestionsBuilder;
@@ -12,10 +13,16 @@ import com.wt.mse.stats.StatsRepository;
 import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
+import net.minecraft.commands.arguments.IdentifierArgument;
+import net.minecraft.core.Registry;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.permissions.Permissions;
 
+import java.io.IOException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -25,7 +32,8 @@ import java.util.function.Supplier;
 
 /**
  * {@code /mse setpassword [password]}, {@code /mse reloadcache}, {@code /mse markbot <player>},
- * {@code /mse markplayer <player>}, {@code /mse bots} and {@code /mse setognick <player> [ognick]}. Owner-level
+ * {@code /mse markplayer <player>}, {@code /mse bots}, {@code /mse setognick <player> [ognick]},
+ * {@code /mse add <player> <category:stat> <amount>} and {@code /mse adjustments}. Owner-level
  * permission (op level 4, or the server console).
  */
 public final class MseCommand
@@ -61,6 +69,19 @@ public final class MseCommand
                                         StringArgumentType.getString(context, "player"), false))))
                 .then(Commands.literal("bots")
                         .executes(context -> listBots(context.getSource(), runtime.get())))
+                .then(Commands.literal("add")
+                        .then(Commands.argument("player", StringArgumentType.word())
+                                .suggests((context, builder) -> suggestPlayers(runtime.get(), builder))
+                                // "custom:aviate_one_cm" is read as an identifier; its namespace is the category.
+                                .then(Commands.argument("stat", IdentifierArgument.id())
+                                        .suggests((context, builder) -> suggestStats(builder))
+                                        .then(Commands.argument("amount", LongArgumentType.longArg())
+                                                .executes(context -> addToStat(context.getSource(), runtime.get(),
+                                                        StringArgumentType.getString(context, "player"),
+                                                        IdentifierArgument.getId(context, "stat"),
+                                                        LongArgumentType.getLong(context, "amount")))))))
+                .then(Commands.literal("adjustments")
+                        .executes(context -> listAdjustments(context.getSource(), runtime.get())))
                 // Works whatever web.allow-editing says: the page's setting is about visitors, this is the owner.
                 .then(Commands.literal("setognick")
                         .then(Commands.argument("player", StringArgumentType.word())
@@ -188,6 +209,100 @@ public final class MseCommand
         source.sendSuccess(() -> Component.literal(saved == null ? name + " no longer has an OG nick."
                 : name + "'s OG nick is now " + saved + "."), false);
         return 1;
+    }
+
+    /** The categories ("custom:"), then, once one is typed, its statistics. */
+    private static CompletableFuture<Suggestions> suggestStats(SuggestionsBuilder builder)
+    {
+        String typed = builder.getRemainingLowerCase();
+        int colon = typed.indexOf(':');
+        if(colon < 0)
+        {
+            for(String category : Player.CATEGORIES)
+            {
+                if(category.startsWith(typed))
+                {
+                    builder.suggest(category + ":");
+                }
+            }
+        }
+        else if(Player.isCategory(typed.substring(0, colon)))
+        {
+            String category = typed.substring(0, colon);
+            for(Identifier id : statRegistry(category).keySet())
+            {
+                String suggestion = category + ":" + id.getPath();
+                if("minecraft".equals(id.getNamespace()) && suggestion.startsWith(typed))
+                {
+                    builder.suggest(suggestion);
+                }
+            }
+        }
+        return builder.buildFuture();
+    }
+
+    /** What a category's statistics are about: blocks, items, entities or the custom statistics. */
+    private static Registry<?> statRegistry(String category)
+    {
+        return BuiltInRegistries.STAT_TYPE.getValue(Identifier.withDefaultNamespace(category)).getRegistry();
+    }
+
+    private static int addToStat(CommandSourceStack source, ExplorerRuntime runtime, String target, Identifier stat,
+                                 long amount)
+    {
+        String category = stat.getNamespace();
+        if(!Player.isCategory(category)
+                || !statRegistry(category).containsKey(Identifier.withDefaultNamespace(stat.getPath())))
+        {
+            source.sendFailure(Component.literal("There is no statistic " + stat + ". Write it as category:stat, "
+                    + "for example custom:aviate_one_cm."));
+            return 0;
+        }
+        UUID uuid = findPlayer(source, runtime, target);
+        if(uuid == null)
+        {
+            return 0;
+        }
+
+        String key = category + ":" + stat.getPath();
+        long added;
+        try
+        {
+            added = runtime.adjustments().add(uuid, key, amount);
+        }
+        catch(IllegalArgumentException e)
+        {
+            source.sendFailure(Component.literal(e.getMessage() + "."));
+            return 0;
+        }
+        catch(IOException e)
+        {
+            source.sendFailure(Component.literal("Could not save the amount: " + e.getMessage()));
+            return 0;
+        }
+        runtime.stats().invalidate();
+        String name = label(runtime, uuid);
+        // true = also told to the other operators and logged, as it changes what everyone sees
+        source.sendSuccess(() -> Component.literal(added == 0 ? "Nothing is added to " + name + "'s " + key + " any more."
+                : added + " is now added to " + name + "'s " + key + " on the stats page."), true);
+        return 1;
+    }
+
+    private static int listAdjustments(CommandSourceStack source, ExplorerRuntime runtime)
+    {
+        if(runtime == null)
+        {
+            source.sendFailure(Component.literal("Stats Explorer is not running."));
+            return 0;
+        }
+
+        List<String> lines = new ArrayList<>();
+        runtime.adjustments().all().forEach((uuid, stats) ->
+                stats.forEach((key, amount) -> lines.add(label(runtime, uuid) + " " + key + " +" + amount)));
+        lines.sort(String.CASE_INSENSITIVE_ORDER);
+        source.sendSuccess(() -> Component.literal(lines.isEmpty() ? "Nothing is added to any stat."
+                : "Added to stats:\n" + String.join("\n", lines)), false);
+        return lines.size();
     }
 
     private static int listBots(CommandSourceStack source, ExplorerRuntime runtime)

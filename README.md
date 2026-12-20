@@ -54,6 +54,19 @@ Someone who changed their name after they stopped playing shows up under the new
 **Add OG nick** on their profile saves the name they were known by; `/mse setognick` does the same without it. It shows on the profile and when pointing at their
 name in the tables, and the player filters find it. Save an empty one to remove it. It is kept in `profiles.json`.
 
+## Stats near the game's limit
+
+Minecraft cannot count a statistic past 2,147,483,647; it stays there. If you lower such a value in a player's stats
+file so it can keep counting, add what you took off with `/mse add`, and records, totals and rankings stay right:
+
+```
+/mse add Steve custom:aviate_one_cm 2000000000
+```
+
+Amounts are in the game's own units: centimetres for distances, ticks (20 per second) for times. Running it again adds
+on top. Only the page changes, not the stats file or the game's statistics screen. The amounts are kept in
+`config/stats-explorer/cache/stat-adjustments.json`.
+
 ## Commands
 
 These need operator level 4 or the server console.
@@ -67,6 +80,8 @@ These need operator level 4 or the server console.
 | `/mse bots` | Lists all bots |
 | `/mse setognick <player> <ognick>` | Sets a player's OG nick; without `<ognick>` it removes it |
 | `/mse reloadcache` | Updates all names and skins from Mojang |
+| `/mse add <player> <category:stat> <amount>` | Adds an amount to a statistic on the page (negative takes it back) |
+| `/mse adjustments` | Lists everything added with `/mse add` |
 
 ## Configuration
 

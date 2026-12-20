@@ -63,19 +63,36 @@ public class StatsRepository implements AutoCloseable
     private final long refreshIntervalMs;
     private final LongSupplier clock;
     private final RefreshListener listener;
+    private final UnaryOperator<Player> adjustment;
     private final ExecutorService executor;
 
     private final Object lock = new Object();
     private volatile Snapshot snapshot;
+    /** Something a snapshot is built from changed, so the next request refreshes however new the snapshot is. */
+    private volatile boolean outdated;
     private CompletableFuture<Snapshot> inFlight; // guarded by lock
     private Map<UUID, CachedFile> diskCache = new HashMap<>(); // only touched on the executor thread
     private UnaryOperator<JsonElement> launchUpgrade; // only touched on the executor thread; null after the first load
 
-    /** @param launchUpgrade converts old stats files, for the first load only */
+    /**
+     * @param launchUpgrade converts old stats files, for the first load only
+     * @param adjustment    applied to every player in each new snapshot (see {@link StatAdjustments#apply}); it must
+     *                      not change the player it is given
+     */
     public StatsRepository(Path statsDirectory, LiveStatsSource liveSource, StatsFileService fileService,
                            PlayerStatsParser parser, UnaryOperator<JsonElement> launchUpgrade,
                            long refreshIntervalMs, LongSupplier clock, RefreshListener listener)
     {
+        this(statsDirectory, liveSource, fileService, parser, launchUpgrade, refreshIntervalMs, clock, listener,
+                UnaryOperator.identity());
+    }
+
+    public StatsRepository(Path statsDirectory, LiveStatsSource liveSource, StatsFileService fileService,
+                           PlayerStatsParser parser, UnaryOperator<JsonElement> launchUpgrade,
+                           long refreshIntervalMs, LongSupplier clock, RefreshListener listener,
+                           UnaryOperator<Player> adjustment)
+    {
+        this.adjustment = adjustment;
         this.statsDirectory = statsDirectory;
         this.liveSource = liveSource;
         this.fileService = fileService;
@@ -85,6 +102,12 @@ public class StatsRepository implements AutoCloseable
         this.clock = clock;
         this.listener = listener;
         this.executor = Executors.newSingleThreadExecutor(Thread.ofPlatform().daemon().name("stats-explorer-stats").factory());
+    }
+
+    /** Makes the next {@link #requestFresh} take a new snapshot. */
+    public void invalidate()
+    {
+        outdated = true;
     }
 
     /** The latest snapshot, or null before the first load finished. Never blocks. */
@@ -99,7 +122,7 @@ public class StatsRepository implements AutoCloseable
         synchronized(lock)
         {
             Snapshot current = snapshot;
-            if(current != null && clock.getAsLong() - current.createdAt() < refreshIntervalMs)
+            if(current != null && !outdated && clock.getAsLong() - current.createdAt() < refreshIntervalMs)
             {
                 return CompletableFuture.completedFuture(current);
             }
@@ -192,6 +215,7 @@ public class StatsRepository implements AutoCloseable
 
     private Snapshot build(LiveStatsSource.Capture capture)
     {
+        outdated = false; // before anything is read: a change from now on needs another refresh
         List<StatFile> files;
         try
         {
@@ -229,6 +253,7 @@ public class StatsRepository implements AutoCloseable
         }
 
         players.putAll(capture.stats());
+        players.replaceAll((uuid, player) -> adjustment.apply(player)); // after caching, so nothing is added twice
 
         diskCache = newCache;
         launchUpgrade = null;

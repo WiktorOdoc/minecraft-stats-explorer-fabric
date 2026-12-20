@@ -2,8 +2,8 @@ package com.wt.mse.services;
 
 import com.wt.mse.model.Player;
 import com.wt.mse.profile.PlayerKind;
-import it.unimi.dsi.fastutil.objects.Object2IntMap;
-import it.unimi.dsi.fastutil.objects.Object2IntMaps;
+import it.unimi.dsi.fastutil.objects.Object2LongMap;
+import it.unimi.dsi.fastutil.objects.Object2LongMaps;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -39,17 +39,17 @@ public class StatPresentationService
     public record PlayerRef(String uuid, String name, PlayerKind kind, String skin, String ogName) {}
 
     /** One row of a category tab: statistic | server record | record holder | server total. */
-    public record CategoryRow(String key, String stat, int max, PlayerRef holder, long total) {}
+    public record CategoryRow(String key, String stat, long max, PlayerRef holder, long total) {}
 
     /** One row of a single statistic's table: player | value | formatted value. */
-    public record StatRow(String uuid, String name, PlayerKind kind, String skin, String ogName, int value,
+    public record StatRow(String uuid, String name, PlayerKind kind, String skin, String ogName, long value,
                           String formatted) {}
 
     public record StatView(String category, String key, String stat, StatWindowType type,
                            long total, String totalFormatted, List<StatRow> rows) {}
 
     /** The stat in which a player has the largest share of the server total. */
-    public record DominantStat(String category, String key, String stat, int value, long total) {}
+    public record DominantStat(String category, String key, String stat, long value, long total) {}
 
     /**
      * One row of the players list: player | number of non-zero stats | number of server records, shared ones
@@ -63,7 +63,7 @@ public class StatPresentationService
      *
      * @param rank 1 + how many players have a higher value
      */
-    public record NotableStat(String category, String key, String stat, StatWindowType type, int value,
+    public record NotableStat(String category, String key, String stat, StatWindowType type, long value,
                               String formatted, long total, int rank) {}
 
     /**
@@ -74,7 +74,7 @@ public class StatPresentationService
      * @param players how many players they were compared with (for "rank 3 of 45")
      */
     public record PlayerProfile(String uuid, String name, PlayerKind kind, String skin, String ogName, int stats, int records,
-                                int playTime, String playTimeFormatted, int players, List<NotableStat> notable) {}
+                                long playTime, String playTimeFormatted, int players, List<NotableStat> notable) {}
 
     /** This many notable stats on a profile are shown whatever the player's rank in them. */
     static final int ALWAYS_NOTABLE = 3;
@@ -83,7 +83,7 @@ public class StatPresentationService
     private static final class Totals
     {
         long total;
-        int max;
+        long max;
         Player recordHolder;
     }
 
@@ -113,10 +113,10 @@ public class StatPresentationService
         Map<String, Totals> byStat = new HashMap<>();
         for(Player player : players)
         {
-            for(Object2IntMap.Entry<String> entry : Object2IntMaps.fastIterable(player.getCategory(category)))
+            for(Object2LongMap.Entry<String> entry : Object2LongMaps.fastIterable(player.getCategory(category)))
             {
                 Totals stat = byStat.computeIfAbsent(entry.getKey(), key -> new Totals());
-                int value = entry.getIntValue();
+                long value = entry.getLongValue();
                 stat.total += value;
                 if(value > stat.max) //find maximum
                 {
@@ -151,7 +151,7 @@ public class StatPresentationService
 
         for(Player player : players)
         {
-            int value = player.getCategory(category).getOrDefault(key, 0);
+            long value = player.getCategory(category).getOrDefault(key, 0L);
             total += value;
             PlayerInfo playerInfo = info.apply(player.getUUID());
             rows.add(new StatRow(player.getUUID().toString(), playerInfo.name(), playerInfo.kind(), playerInfo.skin(),
@@ -225,7 +225,7 @@ public class StatPresentationService
             int i = 0;
             for(Player other : players)
             {
-                int value = other.getCategory(statCategory).getOrDefault(candidate.key(), 0);
+                long value = other.getCategory(statCategory).getOrDefault(candidate.key(), 0L);
                 boolean bot = isBot.get(i++);
                 if(value > candidate.value())
                 {
@@ -246,17 +246,17 @@ public class StatPresentationService
                     candidate.value(), format(type, candidate.value()), candidate.total(), rank));
         }
 
-        int playTime = player.getCategory("custom").getOrDefault(PLAY_TIME, 0);
+        long playTime = player.getCategory("custom").getOrDefault(PLAY_TIME, 0L);
         return new PlayerProfile(player.getUUID().toString(), info.name(), info.kind(), info.skin(), info.ogName(),
                 countNonZero(player), countRecords(player, totals), playTime, formattingService.formatTime(playTime), players.size(), notable);
     }
 
     /** A stat with a share of its server total. */
-    private record Candidate(int categoryIndex, String key, int value, long total, double share) {}
+    private record Candidate(int categoryIndex, String key, long value, long total, double share) {}
 
     /** Larger share first, then the higher value. */
     private static final Comparator<Candidate> DOMINANCE = Comparator.comparingDouble(Candidate::share).reversed()
-            .thenComparing(Comparator.comparingInt(Candidate::value).reversed());
+            .thenComparing(Comparator.comparingLong(Candidate::value).reversed());
 
     /** The player's stats that have a share: a positive value and a positive server total. */
     private static List<Candidate> candidates(Player player, StatTotals totals)
@@ -264,9 +264,9 @@ public class StatPresentationService
         List<Candidate> candidates = new ArrayList<>();
         for(int i = 0; i < Player.CATEGORIES.size(); i++)
         {
-            for(Object2IntMap.Entry<String> entry : Object2IntMaps.fastIterable(player.getCategory(Player.CATEGORIES.get(i))))
+            for(Object2LongMap.Entry<String> entry : Object2LongMaps.fastIterable(player.getCategory(Player.CATEGORIES.get(i))))
             {
-                int value = entry.getIntValue();
+                long value = entry.getLongValue();
                 long total = totals.total(i, entry.getKey());
                 if(value > 0 && total > 0)
                 {
@@ -283,9 +283,9 @@ public class StatPresentationService
         int records = 0;
         for(int i = 0; i < Player.CATEGORIES.size(); i++)
         {
-            for(Object2IntMap.Entry<String> entry : Object2IntMaps.fastIterable(player.getCategory(Player.CATEGORIES.get(i))))
+            for(Object2LongMap.Entry<String> entry : Object2LongMaps.fastIterable(player.getCategory(Player.CATEGORIES.get(i))))
             {
-                if(entry.getIntValue() > 0 && entry.getIntValue() == totals.record(i, entry.getKey()))
+                if(entry.getLongValue() > 0 && entry.getLongValue() == totals.record(i, entry.getKey()))
                 {
                     records++;
                 }
@@ -299,9 +299,9 @@ public class StatPresentationService
         int count = 0;
         for(String category : Player.CATEGORIES)
         {
-            for(Object2IntMap.Entry<String> entry : Object2IntMaps.fastIterable(player.getCategory(category)))
+            for(Object2LongMap.Entry<String> entry : Object2LongMaps.fastIterable(player.getCategory(category)))
             {
-                if(entry.getIntValue() != 0)
+                if(entry.getLongValue() != 0)
                 {
                     count++;
                 }

@@ -1,8 +1,8 @@
 package com.wt.mse.services;
 
 import com.wt.mse.model.Player;
-import it.unimi.dsi.fastutil.objects.Object2IntMap;
-import it.unimi.dsi.fastutil.objects.Object2IntMaps;
+import it.unimi.dsi.fastutil.objects.Object2LongMap;
+import it.unimi.dsi.fastutil.objects.Object2LongMaps;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -23,11 +23,11 @@ final class StatTotals
             Map<String, long[]> byStat = new HashMap<>();
             for(Player player : players)
             {
-                for(Object2IntMap.Entry<String> entry : Object2IntMaps.fastIterable(player.getCategory(category)))
+                for(Object2LongMap.Entry<String> entry : Object2LongMaps.fastIterable(player.getCategory(category)))
                 {
                     long[] totals = byStat.computeIfAbsent(entry.getKey(), key -> new long[2]);
-                    totals[0] += entry.getIntValue();
-                    totals[1] = Math.max(totals[1], entry.getIntValue());
+                    totals[0] += entry.getLongValue();
+                    totals[1] = Math.max(totals[1], entry.getLongValue());
                 }
             }
             byCategory.add(byStat);

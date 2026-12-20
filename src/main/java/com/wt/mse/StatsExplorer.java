@@ -20,6 +20,7 @@ import com.wt.mse.services.StatsFileService;
 import com.wt.mse.services.StatsUpgrader;
 import com.wt.mse.stats.BotDetector;
 import com.wt.mse.stats.MinecraftLiveStats;
+import com.wt.mse.stats.StatAdjustments;
 import com.wt.mse.stats.StatsRepository;
 import com.wt.mse.web.TlsContextFactory;
 import com.wt.mse.web.WebServer;
@@ -107,6 +108,9 @@ public class StatsExplorer implements ModInitializer
             profiles.start();
             cleanup.add(profiles::stop);
 
+            StatAdjustments adjustments = new StatAdjustments(cacheDirectory.resolve("stat-adjustments.json"));
+            adjustments.load();
+
             StatsRepository stats = new StatsRepository(server.getWorldPath(LevelResource.PLAYER_STATS_DIR),
                     new MinecraftLiveStats(server), new StatsFileService(), new PlayerStatsParser(),
                     new StatsUpgrader(server.getFixerUpper())::upgrade,
@@ -115,7 +119,7 @@ public class StatsExplorer implements ModInitializer
                     {
                         skins.request(SkinService.CLASSIC_STEVE); // on every refresh, so a failed download is retried
                         profiles.track(players, online);
-                    });
+                    }, adjustments::apply);
             cleanup.add(stats::close);
             stats.refreshNow(); // first load, in the background
 
@@ -123,7 +127,7 @@ public class StatsExplorer implements ModInitializer
             CompletableFuture<WebServer> webServer = !passwordReadable ? CompletableFuture.completedFuture(null)
                     : CompletableFuture.supplyAsync(() -> startWebServer(config, configDirectory, stats, profiles, skins, auth),
                             task -> Thread.ofPlatform().daemon().name("stats-explorer-web-start").start(task));
-            ExplorerRuntime started = new ExplorerRuntime(config, stats, profiles, skins, auth, webServer);
+            ExplorerRuntime started = new ExplorerRuntime(config, stats, adjustments, profiles, skins, auth, webServer);
             webServer.thenAccept(web -> { if(web != null) warnAboutSettings(started, passwords, configDirectory); });
             runtime = started; // last: nothing after this can fail
         }

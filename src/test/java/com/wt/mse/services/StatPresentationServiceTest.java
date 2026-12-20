@@ -208,7 +208,7 @@ class StatPresentationServiceTest {
         for (int i = 0; i < 10; i++) {
             Player player = new Player(new UUID(0, i)) {
                 @Override
-                public it.unimi.dsi.fastutil.objects.Object2IntMap<String> getCategory(String category) {
+                public it.unimi.dsi.fastutil.objects.Object2LongMap<String> getCategory(String category) {
                     reads[0]++;
                     return super.getCategory(category);
                 }
