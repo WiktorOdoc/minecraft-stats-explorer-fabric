@@ -10,7 +10,7 @@
     background: var(--surface);
     border-bottom: 1px solid var(--border);
 }
-.topbar h1 { margin: 0; font-size: 20px; }
+.topbar h1 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 20px; }
 .topbar-right { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .status { color: var(--muted); font-size: 13px; }
 .live-toggle { display: flex; align-items: center; gap: 4px; cursor: pointer; }
@@ -56,6 +56,20 @@ main { padding: 0 24px 32px; max-width: 1400px; margin: 0 auto; }
     margin: 0 8px;
     background: var(--border);
 }
+
+/* The combined stats: after their own divider, in gold. */
+:root { --totals: #8a6400; }
+@media (prefers-color-scheme: dark) {
+    :root { --totals: #f2c94c; }
+}
+.tabs a.tab-totals, .tabs a.tab-totals:hover, .tabs a.tab-totals.active { color: var(--totals); font-weight: 600; }
+
+/* The averages: beside the totals, in purple. */
+:root { --averages: #7b3fb8; }
+@media (prefers-color-scheme: dark) {
+    :root { --averages: #c79bf2; }
+}
+.tabs a.tab-averages, .tabs a.tab-averages:hover, .tabs a.tab-averages.active { color: var(--averages); font-weight: 600; }
 
 /* ---- view heading ---- */
 

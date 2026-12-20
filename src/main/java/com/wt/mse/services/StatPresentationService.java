@@ -38,7 +38,7 @@ public class StatPresentationService
 
     public record PlayerRef(String uuid, String name, PlayerKind kind, String skin, String ogName) {}
 
-    /** One row of a category tab: statistic | server record | record holder | server total. */
+    /** One row of a category tab: statistic | server record | record holder | server total (or average). */
     public record CategoryRow(String key, String stat, long max, PlayerRef holder, long total) {}
 
     /** One row of a single statistic's table: player | value | formatted value. */
@@ -104,6 +104,10 @@ public class StatPresentationService
         {
             return StatWindowType.DISTANCE;
         }
+        if(formattingService.isRatioStat(category, stat))
+        {
+            return StatWindowType.RATIO;
+        }
         return StatWindowType.PLAIN;
     }
 
@@ -127,6 +131,7 @@ public class StatPresentationService
         }
 
         List<CategoryRow> rows = new ArrayList<>(byStat.size());
+        boolean averages = Player.AVERAGES.equals(category); // their "total" is the server average
         new TreeMap<>(byStat).forEach((key, stat) ->
         {
             PlayerRef holder = null;
@@ -137,7 +142,8 @@ public class StatPresentationService
                 holder = new PlayerRef(uuid.toString(), holderInfo.name(), holderInfo.kind(), holderInfo.skin(),
                         holderInfo.ogName());
             }
-            rows.add(new CategoryRow(key, displayName(key), stat.max, holder, stat.total));
+            rows.add(new CategoryRow(key, displayName(key), stat.max, holder,
+                    averages ? Averages.ofServer(key, players) : stat.total));
         });
         return rows;
     }
@@ -158,6 +164,10 @@ public class StatPresentationService
                     playerInfo.ogName(), value, format(type, value)));
         }
 
+        if(Player.AVERAGES.equals(category))
+        {
+            total = Averages.ofServer(key, players); // adding up averages would mean nothing
+        }
         return new StatView(category, key, displayName(key), type, total, format(type, total), rows);
     }
 
@@ -210,18 +220,14 @@ public class StatPresentationService
     {
         StatTotals totals = new StatTotals(players);
 
-        List<Candidate> byDominance = new ArrayList<>(candidates(player, totals));
-        if(category != null)
-        {
-            int only = Player.CATEGORIES.indexOf(category);
-            byDominance.removeIf(candidate -> candidate.categoryIndex() != only);
-        }
+        List<Candidate> byDominance = new ArrayList<>(category == null ? candidates(player, totals)
+                : candidates(player, totals, List.of(category)));
         byDominance.sort(DOMINANCE); // stable: a tie keeps the one found first, as in the players list
         List<Boolean> isBot = players.stream().map(other -> bots.test(other.getUUID())).toList();
         List<ProfileStat> rows = new ArrayList<>();
         for(Candidate candidate : byDominance.subList(0, category == null ? Math.min(maxStats, byDominance.size()) : byDominance.size()))
         {
-            String statCategory = Player.CATEGORIES.get(candidate.categoryIndex());
+            String statCategory = Player.ALL_CATEGORIES.get(candidate.categoryIndex());
             int rank = 1; // ties share the better rank
             int compared = 0; // the players this rank is out of
             int i = 0;
@@ -263,16 +269,23 @@ public class StatPresentationService
     /** The player's stats that have a share: a positive value and a positive server total. */
     private static List<Candidate> candidates(Player player, StatTotals totals)
     {
+        return candidates(player, totals, Player.CATEGORIES); // without the combined stats, which repeat these
+    }
+
+    private static List<Candidate> candidates(Player player, StatTotals totals, List<String> categories)
+    {
         List<Candidate> candidates = new ArrayList<>();
-        for(int i = 0; i < Player.CATEGORIES.size(); i++)
+        for(String category : categories)
         {
-            for(Object2LongMap.Entry<String> entry : Object2LongMaps.fastIterable(player.getCategory(Player.CATEGORIES.get(i))))
+            int i = Player.ALL_CATEGORIES.indexOf(category);
+            for(Object2LongMap.Entry<String> entry : Object2LongMaps.fastIterable(player.getCategory(category)))
             {
                 long value = entry.getLongValue();
                 long total = totals.total(i, entry.getKey());
-                if(value > 0 && total > 0)
+                // An average of 0 (no kills) is still one of the player's averages.
+                if(value > 0 && total > 0 || Player.AVERAGES.equals(category))
                 {
-                    candidates.add(new Candidate(i, entry.getKey(), value, total, (double) value / total));
+                    candidates.add(new Candidate(i, entry.getKey(), value, total, total > 0 ? (double) value / total : 0));
                 }
             }
         }
@@ -318,6 +331,7 @@ public class StatPresentationService
         {
             case TIME -> formattingService.formatTime(value);
             case DISTANCE -> formattingService.formatDistance(value);
+            case RATIO -> formattingService.formatRatio(value);
             case PLAIN -> Long.toString(value);
         };
     }

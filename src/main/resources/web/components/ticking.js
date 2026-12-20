@@ -41,7 +41,8 @@ export function currentTotal() {
 /** The "Server total" line under a ranking. */
 export function updateTotal() {
     const view = state.data.view;
-    state.totalElement.textContent = 'Server total: ' + (view.type === 'PLAIN' ? formatNumber(view.total)
+    const label = view.category === 'averages' ? 'Server average: ' : 'Server total: ';
+    state.totalElement.textContent = label + (view.type === 'PLAIN' ? formatNumber(view.total)
         : liveTicks() > 0 ? formatTicks(currentTotal()) : view.totalFormatted);
 }
 

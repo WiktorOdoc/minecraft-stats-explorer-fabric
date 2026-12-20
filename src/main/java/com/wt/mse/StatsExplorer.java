@@ -13,6 +13,7 @@ import com.wt.mse.profile.OnlineProfile;
 import com.wt.mse.profile.ProfileService;
 import com.wt.mse.profile.SkinService;
 import com.wt.mse.profile.UserCacheFile;
+import com.wt.mse.services.DerivedStats;
 import com.wt.mse.services.PlayerStatsParser;
 import com.wt.mse.services.StatFormattingService;
 import com.wt.mse.services.StatPresentationService;
@@ -28,8 +29,10 @@ import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.level.storage.LevelResource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -38,9 +41,11 @@ import javax.net.ssl.SSLContext;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.LongSupplier;
+import java.util.stream.Collectors;
 
 public class StatsExplorer implements ModInitializer
 {
@@ -119,7 +124,7 @@ public class StatsExplorer implements ModInitializer
                     {
                         skins.request(SkinService.CLASSIC_STEVE); // on every refresh, so a failed download is retried
                         profiles.track(players, online);
-                    }, adjustments::apply);
+                    }, adjustments::apply, new DerivedStats(blockItems())::apply);
             cleanup.add(stats::close);
             stats.refreshNow(); // first load, in the background
 
@@ -150,6 +155,15 @@ public class StatsExplorer implements ModInitializer
             LOGGER.warn("[stats-explorer] A password is set but HTTPS is off: the password and session cookie are sent unencrypted. "
                     + "Set https.enabled=true in {} or use an HTTPS reverse proxy (or web.http-warnings=false to hide this).", configDirectory.resolve(ModConfig.FILE_NAME));
         }
+    }
+
+    /** The ids of the items that place a block, from the game's registry, so new and modded blocks are included. */
+    private static Set<String> blockItems()
+    {
+        return BuiltInRegistries.ITEM.stream()
+                .filter(item -> item instanceof BlockItem)
+                .map(item -> BuiltInRegistries.ITEM.getKey(item).toString())
+                .collect(Collectors.toSet());
     }
 
     /** Reads usercache.json, once. The game's cache object is never queried, see the accessor for why. */

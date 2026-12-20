@@ -2,6 +2,7 @@ package com.wt.mse.stats;
 
 import com.wt.mse.model.Player;
 import com.wt.mse.profile.PlayerKind;
+import com.wt.mse.services.DerivedStats;
 import com.wt.mse.services.PlayerStatsParser;
 import com.wt.mse.services.StatFormattingService;
 import com.wt.mse.services.StatPresentationService;
@@ -96,7 +97,7 @@ class StatAdjustmentsTest {
         try (StatsRepository repository = new StatsRepository(statsDir,
                 background -> CompletableFuture.completedFuture(LiveStatsSource.Capture.EMPTY),
                 new StatsFileService(), new PlayerStatsParser(), UnaryOperator.identity(), 60_000, () -> 0L,
-                (players, online) -> {}, adjustments::apply)) {
+                (players, online) -> {}, adjustments::apply, new DerivedStats(java.util.Set.of())::apply)) {
             repository.refreshNow().get(5, TimeUnit.SECONDS);
             adjustments.add(ALEX, FLY, 3_000_000_000L);
             repository.invalidate(); // the snapshot is new enough otherwise
@@ -109,6 +110,10 @@ class StatAdjustmentsTest {
                 assertEquals(List.of(3_000_000_100L), rows.stream().map(StatPresentationService.CategoryRow::max).toList());
                 assertEquals(5_000_000_100L, rows.getFirst().total());
                 assertEquals(ALEX.toString(), rows.getFirst().holder().uuid());
+                // The combined distance includes the added amount too.
+                assertEquals(List.of(3_000_000_100L, 2_000_000_000L), snapshot.players().stream()
+                        .map(player -> player.getCategory(Player.TOTALS).getLong("minecraft:distance"))
+                        .sorted(java.util.Comparator.reverseOrder()).toList());
             }
         }
     }

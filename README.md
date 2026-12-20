@@ -28,6 +28,14 @@ in singleplayer.
   held, a tab per category listing all their statistics in it, and their most dominant statistics (10, set with `profile.dominant-stats`; **Show more** adds more, up to
   `profile.dominant-stats-max`, 60), with links to their NameMC and
   laby.net pages.
+- **Totals** combines statistics: the distance moved by every means (all `*_one_cm` statistics, falling and climbing
+  included), everything mined, broken, dropped, used, crafted, picked up and killed, and blocks placed (uses of items
+  that place a block, so eating a carrot or potato counts too). Profiles have the same tab. Totals do not count towards
+  records, total stats or dominant statistics.
+- **Averages** has average life duration (play time / (deaths + 1)), average session (play time / (games left + 1)),
+  player K/D (player kills / deaths to players) and overall K/D (everything killed / deaths of any kind). In both
+  K/D, no deaths counts as 1. Instead of a total there is the server average (all play time / all lives, all kills /
+  all deaths, ...), and profiles show the rank instead of a share.
 - **Bots** shows or hides bots. While they are hidden, records and totals only count real players.
 - **Zeros**, shown on a statistic's ranking, shows or hides players with a value of 0.
 - **Live** keeps the page updated.

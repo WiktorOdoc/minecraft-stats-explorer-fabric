@@ -2,7 +2,8 @@
 // the server total.
 
 import { el, h } from './dom.js';
-import { formatNumber, formatPercent, formatTicks } from './format.js';
+import { formatNumber, formatPercent, formatTicks, statHint, statName } from './format.js';
+import { AVERAGES, TOTALS } from './routing.js';
 import { displayName, playerCell, searchName } from './player.js';
 import { currentRows, state } from './state.js';
 import { buildTable, fillTable, filterInput } from './table.js';
@@ -30,7 +31,14 @@ const PERCENT_COLUMN = {
 };
 
 /** Fixed widths, so the columns stay put whatever the rows hold. */
-function columnsFor(type) {
+function columnsFor(category, type) {
+    // An average is shown formatted only, and has no share of a total.
+    if (category === AVERAGES) {
+        return [
+            { ...PLAYER_COLUMN, width: '60%' },
+            { ...VALUE_COLUMN, width: '40%', cell: row => row.formatted },
+        ];
+    }
     if (type === 'PLAIN') {
         return [
             { ...PLAYER_COLUMN, width: '50%' },
@@ -56,9 +64,10 @@ export function renderStat(firstRender) {
         el('content').replaceChildren(
             h('a', { className: 'back-link', href: '#' + view.category, text: '← ' + view.category }),
             h('div', { className: 'view-header' },
-                h('h2', { text: `${view.category}: ${view.stat}` }),
+                h('h2', { text: view.category === TOTALS || view.category === AVERAGES ? statName(view.category, view.stat)
+                    : `${view.category}: ${view.stat}`, title: statHint(view.category, view.stat) }),
                 filterInput('Filter players…', searchName)),
-            buildTable(columnsFor(view.type), 'No players with this statistic.'),
+            buildTable(columnsFor(view.category, view.type), 'No players with this statistic.'),
             state.totalElement);
     }
     state.online = new Set(state.data.onlinePlayers || []);

@@ -471,7 +471,7 @@ public class WebServer
             case "/api/category", "/api/ranking" ->
             {
                 boolean ranking = path.equals("/api/ranking");
-                if(category == null || !Player.isCategory(category)
+                if(category == null || !Player.isShownCategory(category)
                         || (ranking && (stat == null || stat.isEmpty() || stat.length() > 256)))
                 {
                     sendError(exchange, 400, ranking ? "Unknown category or statistic" : "Unknown category");
@@ -481,7 +481,7 @@ public class WebServer
             case "/api/player" ->
             {
                 // category is optional: it asks for all the player's stats of that category instead of the dominant ones
-                if(category != null && !Player.isCategory(category))
+                if(category != null && !Player.isShownCategory(category))
                 {
                     sendError(exchange, 400, "Unknown category");
                     return;

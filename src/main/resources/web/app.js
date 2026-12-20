@@ -4,11 +4,12 @@
 import { api } from './components/api.js';
 import { CATEGORY_SORT, renderCategory } from './components/categoryView.js';
 import { el, h, hideMessage, isAppVisible, isLive, showContentMessage, showMessage, showPageError } from './components/dom.js';
+import { spaced } from './components/format.js';
 import { initLogin, showLogin } from './components/login.js';
 import { initMarking, isMarking } from './components/marking.js';
 import { PLAYERS_SORT, renderPlayers } from './components/playersView.js';
 import { createProfileTab, openProfileTab, PROFILE_SORT, renderProfile } from './components/profileView.js';
-import { apiUrl, CATEGORIES, parseHash, PLAYERS, PROFILE } from './components/routing.js';
+import { apiUrl, CATEGORIES, parseHash, PLAYERS, PROFILE, TOTALS, AVERAGES } from './components/routing.js';
 import { isDraggingSkin } from './components/skinModel.js';
 import { actions, currentRows, sessionExpired, state } from './components/state.js';
 import { STAT_SORT, renderStat } from './components/statView.js';
@@ -87,10 +88,16 @@ function showApp() {
         players.dataset.category = PLAYERS;
         tabs.append(players, createProfileTab(), h('span', { className: 'tab-divider', 'aria-hidden': 'true' }));
         for (const category of CATEGORIES) {
-            const link = h('a', { href: '#' + category, text: category });
+            const link = h('a', { href: '#' + category, text: spaced(category) });
             link.dataset.category = category;
             tabs.append(link);
         }
+        const divider = h('span', { className: 'tab-divider', 'aria-hidden': 'true' });
+        const totals = h('a', { href: '#' + TOTALS, className: 'tab-totals', text: 'Totals' });
+        totals.dataset.category = TOTALS;
+        const averages = h('a', { href: '#' + AVERAGES, className: 'tab-averages', text: 'Averages' });
+        averages.dataset.category = AVERAGES;
+        tabs.append(divider, totals, averages);
     }
     route();
 }
@@ -106,6 +113,10 @@ function route() {
     state.filter = '';
     state.sort = { ...(next.category === PLAYERS ? PLAYERS_SORT : next.category === PROFILE ? PROFILE_SORT
         : next.stat ? STAT_SORT : CATEGORY_SORT) };
+    // Averages have no totals or shares to sort by, neither as a category nor as a profile's tab.
+    if (!next.stat && (next.category === AVERAGES || (next.category === PROFILE && state.profileCategory === AVERAGES))) {
+        state.sort = { key: 'stat', dir: 'asc' };
+    }
     clearInterval(state.viewTimer);
     state.holdRender = false; // an unsaved OG nick is dropped when going elsewhere
     el('zeros-label').hidden = !next.stat; // only rankings have rows to hide

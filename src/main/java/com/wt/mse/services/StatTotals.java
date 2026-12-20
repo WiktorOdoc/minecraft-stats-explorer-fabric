@@ -13,12 +13,12 @@ import java.util.Map;
 /** The server total and the server record of every stat, over a group of players. Built in one pass. */
 final class StatTotals
 {
-    /** Per category (in {@link Player#CATEGORIES} order): stat name to {total, record}. */
-    private final List<Map<String, long[]>> byCategory = new ArrayList<>(Player.CATEGORIES.size());
+    /** Per category (in {@link Player#ALL_CATEGORIES} order): stat name to {total, record}. */
+    private final List<Map<String, long[]>> byCategory = new ArrayList<>(Player.ALL_CATEGORIES.size());
 
     StatTotals(Collection<Player> players)
     {
-        for(String category : Player.CATEGORIES)
+        for(String category : Player.ALL_CATEGORIES)
         {
             Map<String, long[]> byStat = new HashMap<>();
             for(Player player : players)

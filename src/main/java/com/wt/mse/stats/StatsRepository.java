@@ -3,6 +3,7 @@ package com.wt.mse.stats;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonParser;
 import com.wt.mse.model.Player;
+import com.wt.mse.services.DerivedStats;
 import com.wt.mse.profile.OnlineProfile;
 import com.wt.mse.services.PlayerStatsParser;
 import com.wt.mse.services.StatsFileService;
@@ -27,6 +28,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 import java.util.function.UnaryOperator;
 
@@ -64,6 +66,7 @@ public class StatsRepository implements AutoCloseable
     private final LongSupplier clock;
     private final RefreshListener listener;
     private final UnaryOperator<Player> adjustment;
+    private final Consumer<Player> derivation;
     private final ExecutorService executor;
 
     private final Object lock = new Object();
@@ -78,21 +81,24 @@ public class StatsRepository implements AutoCloseable
      * @param launchUpgrade converts old stats files, for the first load only
      * @param adjustment    applied to every player in each new snapshot (see {@link StatAdjustments#apply}); it must
      *                      not change the player it is given
+     * @param derivation   sets a player's combined stats (see {@link DerivedStats#apply}); run when their stats are
+     *                     read or changed, so offline players are not computed again on every refresh
      */
     public StatsRepository(Path statsDirectory, LiveStatsSource liveSource, StatsFileService fileService,
                            PlayerStatsParser parser, UnaryOperator<JsonElement> launchUpgrade,
                            long refreshIntervalMs, LongSupplier clock, RefreshListener listener)
     {
         this(statsDirectory, liveSource, fileService, parser, launchUpgrade, refreshIntervalMs, clock, listener,
-                UnaryOperator.identity());
+                UnaryOperator.identity(), new DerivedStats(Set.of())::apply);
     }
 
     public StatsRepository(Path statsDirectory, LiveStatsSource liveSource, StatsFileService fileService,
                            PlayerStatsParser parser, UnaryOperator<JsonElement> launchUpgrade,
                            long refreshIntervalMs, LongSupplier clock, RefreshListener listener,
-                           UnaryOperator<Player> adjustment)
+                           UnaryOperator<Player> adjustment, Consumer<Player> derivation)
     {
         this.adjustment = adjustment;
+        this.derivation = derivation;
         this.statsDirectory = statsDirectory;
         this.liveSource = liveSource;
         this.fileService = fileService;
@@ -241,6 +247,7 @@ public class StatsRepository implements AutoCloseable
                 Player player = readFile(file, upgrade);
                 if(player != null)
                 {
+                    derivation.accept(player);
                     cached = new CachedFile(file.size(), file.lastModified(), player);
                 }
             }
@@ -252,8 +259,17 @@ public class StatsRepository implements AutoCloseable
             }
         }
 
+        capture.stats().values().forEach(derivation);
         players.putAll(capture.stats());
-        players.replaceAll((uuid, player) -> adjustment.apply(player)); // after caching, so nothing is added twice
+        players.replaceAll((uuid, player) ->
+        {
+            Player adjusted = adjustment.apply(player); // after caching, so nothing is added twice
+            if(adjusted != player)
+            {
+                derivation.accept(adjusted); // so the totals include what was added
+            }
+            return adjusted;
+        });
 
         diskCache = newCache;
         launchUpgrade = null;

@@ -32,6 +32,45 @@ export function formatAgo(ms) {
     return 'just now';
 }
 
+/** A category's or statistic's name as the category tabs write it: "picked up" for picked_up. */
+export function spaced(name) {
+    return name.replaceAll('_', ' ');
+}
+
+const AVERAGE_NAMES = {
+    life_duration: 'Average life duration',
+    player_kill_death_ratio: 'Player K/D',
+    kill_death_ratio: 'Overall K/D',
+    session_duration: 'Average session',
+};
+
+const AVERAGE_HINTS = {
+    life_duration: 'Play time divided by the number of lives (deaths + 1).',
+    session_duration: 'Play time divided by the number of sessions (times left the game + 1).',
+    player_kill_death_ratio: 'Player kills divided by deaths to players. No deaths counts as 1.',
+    kill_death_ratio: 'Everything killed, players included, divided by deaths of any kind. No deaths counts as 1.',
+};
+
+/** What an average is made of, for a popup on its name; empty, which shows none, for other statistics. */
+export function statHint(category, stat) {
+    return (category === 'averages' && AVERAGE_HINTS[stat]) || '';
+}
+
+/**
+ * A statistic's name in its category's tab; the combined ones read "Total distance", "Total picked up", ... and the
+ * averages have names of their own.
+ */
+export function statName(category, stat) {
+    if (category === 'averages') return AVERAGE_NAMES[stat] || spaced(stat);
+    return category === 'totals' ? `Total ${spaced(stat)}` : spaced(stat);
+}
+
+/** A statistic's value in a category's table: averages are durations in ticks or ratios in hundredths. */
+export function formatValue(category, stat, value) {
+    if (category !== 'averages') return formatNumber(value);
+    return stat.endsWith('_ratio') ? (value / 100).toFixed(2) : formatTicks(value);
+}
+
 /** A wait in seconds: "45s" or "3m 5s". */
 export function formatDuration(seconds) {
     if (seconds < 60) return `${seconds}s`;

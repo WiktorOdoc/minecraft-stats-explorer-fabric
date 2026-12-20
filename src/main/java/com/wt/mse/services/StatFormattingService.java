@@ -1,5 +1,9 @@
 package com.wt.mse.services;
 
+import com.wt.mse.model.Player;
+
+import java.util.Locale;
+
 /**
  * Sorting now happens in the browser on the raw numbers, so the string comparators the Swing tables needed are gone.
  * The leading padding the Swing tables used for alignment is gone too.
@@ -8,12 +12,24 @@ public class StatFormattingService
 {
     public boolean isTimeStat(String category, String stat)
     {
-        return "custom".equals(category) && (stat.contains("time_") || stat.contains("_time"));
+        return "custom".equals(category) && (stat.contains("time_") || stat.contains("_time"))
+                || Player.AVERAGES.equals(category) && stat.endsWith("_duration");
     }
 
     public boolean isDistanceStat(String category, String stat)
     {
-        return "custom".equals(category) && stat.endsWith("_one_cm");
+        return "custom".equals(category) && stat.endsWith("_one_cm")
+                || Player.TOTALS.equals(category) && "minecraft:distance".equals(stat);
+    }
+
+    public boolean isRatioStat(String category, String stat)
+    {
+        return Player.AVERAGES.equals(category) && stat.endsWith("_ratio");
+    }
+
+    public String formatRatio(long hundredths)
+    {
+        return String.format(Locale.ROOT, "%.2f", hundredths / 100.0);
     }
 
     public String formatTime(long time) //format time in x hr, y min, z sec

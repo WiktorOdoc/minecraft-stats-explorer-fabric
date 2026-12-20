@@ -3,6 +3,12 @@
 // Same categories as the original Swing app.
 export const CATEGORIES = ['custom', 'mined', 'broken', 'dropped', 'used', 'crafted', 'picked_up', 'killed', 'killed_by'];
 
+/** The combined stats, computed by the server; routed like a category, with its own tab. */
+export const TOTALS = 'totals';
+
+/** Ratios such as K/D, also computed by the server. They have no server total and no shares. */
+export const AVERAGES = 'averages';
+
 /** The players list, routed like a category. */
 export const PLAYERS = 'players';
 
@@ -32,7 +38,7 @@ export function parseHash() {
     const stat = slash < 0 ? '' : hash.slice(slash + 1);
     if (category === PLAYERS) return { category, stat: null };
     if (category === PROFILE && stat) return { category, stat: null, uuid: stat };
-    if (!CATEGORIES.includes(category)) return { category: 'custom', stat: null };
+    if (!CATEGORIES.includes(category) && category !== TOTALS && category !== AVERAGES) return { category: 'custom', stat: null };
     return { category, stat: stat || null };
 }
 

@@ -4,10 +4,10 @@
 
 import { postJson } from './api.js';
 import { el, h, isLive } from './dom.js';
-import { formatAgo, formatNumber, formatPercent, formatTicks } from './format.js';
+import { formatAgo, formatNumber, formatPercent, formatTicks, spaced, statHint, statName } from './format.js';
 import { canEdit } from './marking.js';
 import { botIcon, isOfflineUuid } from './player.js';
-import { CATEGORIES, PLAYERS, PROFILE, profileHash, statHash } from './routing.js';
+import { CATEGORIES, PLAYERS, PROFILE, profileHash, statHash, AVERAGES, TOTALS } from './routing.js';
 import { skinModel } from './skinModel.js';
 import { actions, currentRows, sessionExpired, state } from './state.js';
 import { buildTable, fillTable, filterInput } from './table.js';
@@ -20,7 +20,8 @@ const COLUMNS = [
     {
         key: 'stat', label: 'Statistic', type: 'text', width: '46%',
         value: row => statLabel(row),
-        cell: row => h('a', { href: statHash(row.category, row.key), text: statLabel(row) }),
+        cell: row => h('a', { href: statHash(row.category, row.key), text: statLabel(row),
+            title: statHint(row.category, row.stat) }),
     },
     {
         key: 'value', label: 'Value', type: 'num', width: '27%',
@@ -37,9 +38,19 @@ const COLUMNS = [
 
 export const PROFILE_SORT = { key: 'percent', dir: 'desc' };
 
+/** An average has no share of a total: the last column is the player's rank in it instead. */
+const RANK_COLUMN = {
+    key: 'percent', label: 'Rank', type: 'num', width: '27%',
+    value: row => row.rank, cell: row => rankCell(row),
+};
+
+function columnsFor(category) {
+    return category === AVERAGES ? [...COLUMNS.slice(0, 2), RANK_COLUMN] : COLUMNS;
+}
+
 /** With the category in front among the dominant stats; in a category's tab it goes without saying. */
 function statLabel(row) {
-    return state.data && state.data.category ? row.stat : `${row.category}: ${row.stat}`;
+    return state.data && state.data.category ? statName(row.category, row.stat) : `${row.category}: ${row.stat}`;
 }
 
 // ---- the profile tab ----
@@ -132,6 +143,8 @@ function buildFrame(uuid) {
         const link = h('a', { href: profileHash(uuid), text: label });
         link.classList.toggle('tab-dominant', value === '');
         if (value === '') link.title = DOMINANT_HINT;
+        link.classList.toggle('tab-totals', value === TOTALS);
+        link.classList.toggle('tab-averages', value === AVERAGES);
         link.classList.toggle('active', value === category);
         link.addEventListener('click', event => {
             event.preventDefault();
@@ -144,19 +157,27 @@ function buildFrame(uuid) {
         h('nav', { className: 'tabs', 'aria-label': 'Statistics of this player' },
             tab('', 'Most dominant statistics'),
             h('span', { className: 'tab-divider', 'aria-hidden': 'true' }),
-            ...CATEGORIES.map(value => tab(value, value))),
+            ...CATEGORIES.map(value => tab(value, spaced(value))),
+            h('span', { className: 'tab-divider', 'aria-hidden': 'true' }),
+            tab(TOTALS, 'Totals'),
+            tab(AVERAGES, 'Averages')),
         category ? h('div', { className: 'view-header' },
-            h('h2', { text: category.toUpperCase() }),
-            filterInput('Filter statistics…', row => row.stat)) : '',
-        buildTable(COLUMNS, category ? `No ${category} statistics.` : 'No statistics yet.'),
+            h('h2', { text: spaced(category).toUpperCase() }),
+            filterInput('Filter statistics…', row => `${row.stat} ${statName(category, row.stat)}`)) : '',
+        buildTable(columnsFor(category), emptyText(category)),
         h('div', { className: 'show-more-holder' }));
+}
+
+function emptyText(category) {
+    if (!category) return 'No statistics yet.';
+    return `No ${spaced(category)} statistics.`;
 }
 
 /** Another tab of the same profile. The old one stays on screen until the data for the new one is here. */
 function openCategory(category) {
     state.profileCategory = category;
     state.filter = '';
-    state.sort = { ...PROFILE_SORT };
+    state.sort = category === AVERAGES ? { key: 'stat', dir: 'asc' } : { ...PROFILE_SORT }; // no shares to sort by
     state.holdRender = false; // an unsaved OG nick is dropped, as when going elsewhere
     state.data = null;        // so the answer builds the tab anew
     actions.load();
@@ -279,9 +300,18 @@ function skinNode(profile) {
 /** A trophy if the player holds the server record (shared or not), then their share. */
 function percentCell(row) {
     const share = formatPercent(row.value, row.total);
-    if (row.rank !== 1) return share;
+    return row.rank === 1 ? withTrophy(share) : share;
+}
+
+/** "#2", or "#1" with a trophy. Nobody holds a record of 0. */
+function rankCell(row) {
+    const rank = `#${row.rank}`;
+    return row.rank === 1 && row.value > 0 ? withTrophy(rank) : rank;
+}
+
+function withTrophy(text) {
     return h('span', { className: 'record' },
-        h('span', { className: 'trophy', title: 'Server record' }, trophyIcon()), share);
+        h('span', { className: 'trophy', title: 'Server record' }, trophyIcon()), text);
 }
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
