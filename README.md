@@ -24,23 +24,16 @@ in singleplayer.
 - Pick a category, then click a statistic to see its ranking. Click a column header to sort.
 - **Players** lists everyone, online players first, with how many statistics they have, how many records they hold (shared ones included) and their dominant statistic:
   the one where they hold the largest share of the server total.
-- Click a player's name or head to open their profile: their skin in 3D (drag it to turn it), play time, records
-  held, a tab per category listing all their statistics in it, and their most dominant statistics (10, set with `profile.dominant-stats`; **Show more** adds more, up to
-  `profile.dominant-stats-max`, 60), with links to their NameMC and
-  laby.net pages.
-- **Totals** combines statistics: the distance moved by every means (all `*_one_cm` statistics, falling and climbing
-  included), everything mined, broken, dropped, used, crafted, picked up and killed, and blocks placed (uses of items
-  that place a block, so eating a carrot or potato counts too). Profiles have the same tab. Totals do not count towards
-  records, total stats or dominant statistics.
-- **Averages** has average life duration (play time / (deaths + 1)), average session (play time / (games left + 1)),
-  player K/D (player kills / deaths to players) and overall K/D (everything killed / deaths of any kind). In both
-  K/D, no deaths counts as 1. Instead of a total there is the server average (all play time / all lives, all kills /
-  all deaths, ...), and profiles show the rank instead of a share.
+- Click a player's name or head to open their profile: their skin in 3D, play time, number of records held, all of the player's statistics,
+  their most dominant statistics (**Show more** adds more), links to their NameMC and laby.net pages.
+- **Totals** combines statistics: the distance moved by every means, everything mined, dropped, crafted, etc. Totals do not count towards
+  records, total stats or dominant stats.
+- **Averages** has average life duration, average session duration,
+  player K/D, and overall K/D. In both K/D. Instead of a total there is the server average (quotient of total server values, not average of ratios), and instead of % of total there is rank.
 - **Bots** shows or hides bots. While they are hidden, records and totals only count real players.
 - **Zeros**, shown on a statistic's ranking, shows or hides players with a value of 0.
 - **Live** keeps the page updated.
-- A gray square instead of a head means the skin is still loading. New names and skins can take a few minutes on a
-  server with many players.
+- A gray square instead of a head means the skin is still loading (can take a while when first loading the mod on a large server).
 
 ## Bots
 
@@ -75,8 +68,7 @@ file so it can keep counting, add what you took off with `/mse add`, and records
 /mse add Steve custom:aviate_one_cm 2000000000
 ```
 
-Amounts are in the game's own units: centimetres for distances, ticks (20 per second) for times. Running it again adds
-on top. Only the page changes, not the stats file or the game's statistics screen. The amounts are kept in
+Only the pages' displayed value changes, not the stats file or the game's statistics screen. The amounts are kept in
 `config/stats-explorer/cache/stat-adjustments.json`.
 
 ## Commands
@@ -119,11 +111,12 @@ When moving the server, keep `config/stats-explorer/`: it also stores the known 
 
 Run `./gradlew build`. The jar is created in `build/libs/`.
 
-## License
-
-[MIT](LICENSE). Skins, including the default Steve skin, are downloaded from Mojang and are not covered by this license.
-
 ## Utilities
 
 Console scripts for finding the nicks behind UUIDs, mainly offline-mode ones, are described in
 [scripts/SCRIPTS.md](scripts/SCRIPTS.md).
+
+## License
+
+[MIT](LICENSE). Skins, including the default Steve skin, are downloaded from Mojang and are not covered by this license.
+
