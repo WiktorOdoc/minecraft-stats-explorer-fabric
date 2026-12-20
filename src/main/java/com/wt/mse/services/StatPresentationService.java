@@ -51,9 +51,12 @@ public class StatPresentationService
     /** The stat in which a player has the largest share of the server total. */
     public record DominantStat(String category, String key, String stat, int value, long total) {}
 
-    /** One row of the players list: player | number of non-zero stats | dominant stat (null if they have none). */
+    /**
+     * One row of the players list: player | number of non-zero stats | number of server records, shared ones
+     * included | dominant stat (null if they have none).
+     */
     public record PlayerSummary(String uuid, String name, PlayerKind kind, String skin, String ogName, int stats,
-                                DominantStat dominant) {}
+                                int records, DominantStat dominant) {}
 
     /**
      * One of a player's notable stats on their profile.
@@ -159,8 +162,9 @@ public class StatPresentationService
     }
 
     /**
-     * Every player with their number of non-zero stats and their dominant stat: the one with the largest share of
-     * its server total, across all categories. Equal shares go to the higher value, then to the one found first.
+     * Every player with their number of non-zero stats, how many server records they hold (counted as on the
+     * profile) and their dominant stat: the one with the largest share of its server total, across all categories.
+     * Equal shares go to the higher value, then to the one found first.
      */
     public List<PlayerSummary> getPlayerSummaries(Collection<Player> players, Function<UUID, PlayerInfo> info)
     {
@@ -180,7 +184,8 @@ public class StatPresentationService
                     best.key(), displayName(best.key()), best.value(), best.total());
             PlayerInfo playerInfo = info.apply(player.getUUID());
             rows.add(new PlayerSummary(player.getUUID().toString(), playerInfo.name(), playerInfo.kind(), playerInfo.skin(),
-                    playerInfo.ogName(), countNonZero(player), dominant));
+                    playerInfo.ogName(), countNonZero(player),
+                    countRecords(player, totals), dominant));
         }
         return rows;
     }
@@ -202,18 +207,6 @@ public class StatPresentationService
                                           int maxNotable, String category)
     {
         StatTotals totals = new StatTotals(players);
-
-        int records = 0;
-        for(int i = 0; i < Player.CATEGORIES.size(); i++)
-        {
-            for(Object2IntMap.Entry<String> entry : Object2IntMaps.fastIterable(player.getCategory(Player.CATEGORIES.get(i))))
-            {
-                if(entry.getIntValue() > 0 && entry.getIntValue() == totals.record(i, entry.getKey()))
-                {
-                    records++;
-                }
-            }
-        }
 
         int onlyCategory = category == null ? -1 : Player.CATEGORIES.indexOf(category);
         List<Candidate> byDominance = new ArrayList<>(candidates(player, totals));
@@ -255,7 +248,7 @@ public class StatPresentationService
 
         int playTime = player.getCategory("custom").getOrDefault(PLAY_TIME, 0);
         return new PlayerProfile(player.getUUID().toString(), info.name(), info.kind(), info.skin(), info.ogName(),
-                countNonZero(player), records, playTime, formattingService.formatTime(playTime), players.size(), notable);
+                countNonZero(player), countRecords(player, totals), playTime, formattingService.formatTime(playTime), players.size(), notable);
     }
 
     /** A stat with a share of its server total. */
@@ -282,6 +275,23 @@ public class StatPresentationService
             }
         }
         return candidates;
+    }
+
+    /** How many stats the player holds the server record in. A record shared with others counts for each of them. */
+    private static int countRecords(Player player, StatTotals totals)
+    {
+        int records = 0;
+        for(int i = 0; i < Player.CATEGORIES.size(); i++)
+        {
+            for(Object2IntMap.Entry<String> entry : Object2IntMaps.fastIterable(player.getCategory(Player.CATEGORIES.get(i))))
+            {
+                if(entry.getIntValue() > 0 && entry.getIntValue() == totals.record(i, entry.getKey()))
+                {
+                    records++;
+                }
+            }
+        }
+        return records;
     }
 
     private static int countNonZero(Player player)

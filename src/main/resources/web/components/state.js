@@ -10,6 +10,7 @@ export const state = {
     sort: { key: 'total', dir: 'desc' },
     filter: '',
     filterText: () => '',
+    showZeros: true,   // whether a ranking lists players with a value of 0
     groupRows: null,   // splits the sorted rows into headed groups (the players list), or null for one plain list
     online: new Set(),
     requestId: 0,
@@ -40,11 +41,16 @@ export const actions = {
     showLogin: (/* message */) => {},
 };
 
-/** The rows of the current table: a ranking's players, or the rows of a category or the players list. */
+/**
+ * The rows of the current table: a ranking's players (without those at 0 while zeros are hidden), or the rows of a
+ * category or the players list.
+ */
 export function currentRows() {
     if (!state.data) return [];
     if (state.data.profile) return state.data.profile.notable;
-    return state.data.view ? state.data.view.rows : state.data.rows;
+    if (!state.data.view) return state.data.rows;
+    const rows = state.data.view.rows;
+    return state.showZeros ? rows : rows.filter(row => row.value !== 0);
 }
 
 /** The API said the session is gone: back to the login form. */

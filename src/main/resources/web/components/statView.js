@@ -4,7 +4,7 @@
 import { el, h } from './dom.js';
 import { formatNumber, formatPercent, formatTicks } from './format.js';
 import { displayName, playerCell, searchName } from './player.js';
-import { state } from './state.js';
+import { currentRows, state } from './state.js';
 import { buildTable, fillTable, filterInput } from './table.js';
 import { currentTotal, currentValue, isTicking, updateTicker, updateTotal } from './ticking.js';
 
@@ -58,12 +58,12 @@ export function renderStat(firstRender) {
             h('div', { className: 'view-header' },
                 h('h2', { text: `${view.category}: ${view.stat}` }),
                 filterInput('Filter players…', searchName)),
-            buildTable(columnsFor(view.type)),
+            buildTable(columnsFor(view.type), 'No players with this statistic.'),
             state.totalElement);
     }
     state.online = new Set(state.data.onlinePlayers || []);
     state.tickingRows = view.rows.filter(row => state.online.has(row.uuid)).length;
     updateTotal();
-    fillTable(view.rows);
+    fillTable(currentRows());
     updateTicker();
 }

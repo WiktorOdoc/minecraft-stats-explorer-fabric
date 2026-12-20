@@ -58,6 +58,28 @@ class StatPresentationServiceTest {
     }
 
     @Test
+    void playerSummariesCountASharedRecordForEveryHolderAsTheProfileDoes() {
+        Player alex = new Player(alexId);
+        alex.put("custom", "minecraft:jump", 30);          // shared record
+        alex.put("mined", "minecraft:stone", 5);           // record
+        alex.put("custom", "minecraft:deaths", 0);         // 0 is never a record
+        Player steve = new Player(steveId);
+        steve.put("custom", "minecraft:jump", 30);         // shared record
+        steve.put("mined", "minecraft:stone", 4);
+        steve.put("custom", "minecraft:deaths", 0);
+        List<Player> players = List.of(alex, steve);
+
+        List<StatPresentationService.PlayerSummary> rows = service.getPlayerSummaries(players, info);
+        assertEquals(2, rows.get(0).records());
+        assertEquals(1, rows.get(1).records());
+        for (int i = 0; i < players.size(); i++) {
+            Player player = players.get(i);
+            assertEquals(rows.get(i).records(), service.getPlayerProfile(player, players, uuid -> false,
+                    info.apply(player.getUUID()), 15, null).records());
+        }
+    }
+
+    @Test
     void profileHasPlayTimeRecordsAndNotableStats() {
         List<Player> players = players();
         StatPresentationService.PlayerProfile alex = service.getPlayerProfile(players.get(0), players, steveId::equals, info.apply(alexId), 15, null);

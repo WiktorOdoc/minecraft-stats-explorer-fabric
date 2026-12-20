@@ -1,5 +1,5 @@
-// The players list: online players first, then everyone else, with how many stats they have and the stat in which
-// they hold the largest share of the server total.
+// The players list: online players first, then everyone else, with how many stats they have, how many server records
+// they hold and the stat in which they hold the largest share of the server total.
 
 import { el, h } from './dom.js';
 import { formatNumber, formatPercent } from './format.js';
@@ -10,7 +10,7 @@ import { buildTable, fillTable, filterInput } from './table.js';
 
 const COLUMNS = [
     {
-        key: 'name', label: 'Player', type: 'text', width: '40%', className: 'col-player',
+        key: 'name', label: 'Player', type: 'text', width: '32%', className: 'col-player',
         value: row => displayName(row), cell: row => playerCell(row),
     },
     {
@@ -18,8 +18,12 @@ const COLUMNS = [
         value: row => row.stats, cell: row => formatNumber(row.stats),
     },
     {
+        key: 'records', label: 'Records', type: 'num', width: '13%',
+        value: row => row.records, cell: row => formatNumber(row.records),
+    },
+    {
         // Sorts by the share of the server total, the same thing that picked the stat, then by the value.
-        key: 'dominant', label: 'Most dominant stat', type: 'num', alignLeft: true, width: '45%',
+        key: 'dominant', label: 'Most dominant stat', type: 'num', alignLeft: true, width: '40%',
         value: row => (row.dominant ? [row.dominant.value / row.dominant.total, row.dominant.value] : [-1, -1]),
         cell: row => dominantCell(row.dominant),
     },

@@ -33,6 +33,14 @@ async function init() {
         load();
     });
 
+    const zeros = el('zeros-toggle');
+    zeros.checked = state.showZeros = localStorage.getItem('mse-zeros') !== 'off';
+    zeros.addEventListener('change', () => {
+        state.showZeros = zeros.checked;
+        localStorage.setItem('mse-zeros', zeros.checked ? 'on' : 'off');
+        if (state.data && state.data.view) fillTable(currentRows()); // the rows are already here: no reload
+    });
+
     const live = el('live-toggle');
     live.checked = localStorage.getItem('mse-live') !== 'off';
     live.addEventListener('change', () => {
@@ -100,6 +108,7 @@ function route() {
         : next.stat ? STAT_SORT : CATEGORY_SORT) };
     clearInterval(state.viewTimer);
     state.holdRender = false; // an unsaved OG nick is dropped when going elsewhere
+    el('zeros-label').hidden = !next.stat; // only rankings have rows to hide
     if (next.category === PROFILE) openProfileTab(next.uuid);
 
     for (const link of el('tabs').children) {
