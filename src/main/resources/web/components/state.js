@@ -20,7 +20,8 @@ export const state = {
     shiftHeld: false,  // left Shift, which shows the mark buttons
     stale: false,      // the table needs a reload when Shift is released
     holdRender: false, // the profile's OG nick is being edited: refreshes wait
-    profileCategory: '', // the category of the profile's notable stats; '' for all
+    profileCategory: '', // the profile's open tab: a category, or '' for the most dominant stats
+    profilePages: 1,   // how many pages of the profile's dominant stats are shown ("Show more")
     emptyText: 'No data yet.', // what the current table shows without rows
     lastMark: null,    // { uuid, time }
     rowElements: new Map(), // uuid -> { tr, row } of the rows shown
@@ -42,12 +43,17 @@ export const actions = {
 };
 
 /**
- * The rows of the current table: a ranking's players (without those at 0 while zeros are hidden), or the rows of a
- * category or the players list.
+ * The rows of the current table: a ranking's players (without those at 0 while zeros are hidden), the stats in a
+ * profile's table, or the rows of a category or the players list.
  */
 export function currentRows() {
     if (!state.data) return [];
-    if (state.data.profile) return state.data.profile.notable;
+    // Cut before sorting: sorting by another column reorders the shown stats, it does not bring in hidden ones.
+    // A category tab shows all its rows.
+    if (state.data.profile) {
+        const { rows } = state.data.profile;
+        return state.data.category ? rows : rows.slice(0, state.profilePages * state.data.pageSize);
+    }
     if (!state.data.view) return state.data.rows;
     const rows = state.data.view.rows;
     return state.showZeros ? rows : rows.filter(row => row.value !== 0);

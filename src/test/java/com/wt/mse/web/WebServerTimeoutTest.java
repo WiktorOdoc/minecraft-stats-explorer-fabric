@@ -69,7 +69,7 @@ class WebServerTimeoutTest {
                 new LoginRateLimiter(3, 10_000, 3_600_000), clock::get, 1_000);
 
         SSLContext ssl = https ? TlsContextFactory.selfSigned(dir.resolve("https")) : null;
-        ModConfig config = new ModConfig(0, "127.0.0.1", false, true, TIMEOUT_SECONDS, false, https, "", "", 10, 7, 1000, null, 15);
+        ModConfig config = new ModConfig(0, "127.0.0.1", false, true, TIMEOUT_SECONDS, false, https, "", "", 10, 7, 1000, null, 10, 60);
         webServer = new WebServer(config, ssl, stats, profiles, skins, auth,
                 new StatPresentationService(new StatFormattingService()), 1000);
         webServer.start();

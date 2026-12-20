@@ -59,11 +59,11 @@ public class StatPresentationService
                                 int records, DominantStat dominant) {}
 
     /**
-     * One of a player's notable stats on their profile.
+     * One of the stats in a profile's table.
      *
      * @param rank 1 + how many players have a higher value
      */
-    public record NotableStat(String category, String key, String stat, StatWindowType type, long value,
+    public record ProfileStat(String category, String key, String stat, StatWindowType type, long value,
                               String formatted, long total, int rank) {}
 
     /**
@@ -74,10 +74,10 @@ public class StatPresentationService
      * @param players how many players they were compared with (for "rank 3 of 45")
      */
     public record PlayerProfile(String uuid, String name, PlayerKind kind, String skin, String ogName, int stats, int records,
-                                long playTime, String playTimeFormatted, int players, List<NotableStat> notable) {}
+                                long playTime, String playTimeFormatted, int players, List<ProfileStat> rows) {}
 
-    /** This many notable stats on a profile are shown whatever the player's rank in them. */
-    static final int ALWAYS_NOTABLE = 3;
+    /** This many of the most dominant stats on a profile are listed whatever the player's rank in them. */
+    static final int ALWAYS_LISTED = 1;
     private static final String PLAY_TIME = "minecraft:play_time";
 
     private static final class Totals
@@ -192,32 +192,34 @@ public class StatPresentationService
 
     /**
      * One player's profile, compared with {@code players} (which must include them): play time, how many records
-     * they hold (shared ones too), and their notable stats. Those are their {@code maxNotable} most dominant stats,
-     * ordered as in the players list. The first {@link #ALWAYS_NOTABLE} always count; after that the list ends at the
-     * first stat where the player is not in the top 10% (rounded up), so on a 10-player server only records continue
-     * it. Rank 1 means the player holds the record, shared or not.
+     * they hold (shared ones too), and their most dominant stats: at most {@code maxStats}, ordered as in the players
+     * list. The first {@link #ALWAYS_LISTED} always counts; after that the list ends at the first stat where the
+     * player is not in the top 10% (rounded up), so on a 10-player server only records continue it. Rank 1 means the
+     * player holds the record, shared or not.
      * <p>
+     * With a category, the rows are instead every stat the player has in it, in the same order, however many and
+     * whatever the rank.
      * The 10% is of the real players, and of only the bots that have the stat: a server's many bots with 0 in most
      * stats would otherwise put nearly everyone in the top 10%.
      *
      * @param bots     which of {@code players} are bots
-     * @param category only notable stats of this category, or of all of them if null. Picked the same way either way.
+     * @param category the category to list every stat of, or null for the most dominant stats of all categories
      */
     public PlayerProfile getPlayerProfile(Player player, Collection<Player> players, Predicate<UUID> bots, PlayerInfo info,
-                                          int maxNotable, String category)
+                                          int maxStats, String category)
     {
         StatTotals totals = new StatTotals(players);
 
-        int onlyCategory = category == null ? -1 : Player.CATEGORIES.indexOf(category);
         List<Candidate> byDominance = new ArrayList<>(candidates(player, totals));
-        if(onlyCategory >= 0)
+        if(category != null)
         {
-            byDominance.removeIf(candidate -> candidate.categoryIndex() != onlyCategory);
+            int only = Player.CATEGORIES.indexOf(category);
+            byDominance.removeIf(candidate -> candidate.categoryIndex() != only);
         }
         byDominance.sort(DOMINANCE); // stable: a tie keeps the one found first, as in the players list
         List<Boolean> isBot = players.stream().map(other -> bots.test(other.getUUID())).toList();
-        List<NotableStat> notable = new ArrayList<>();
-        for(Candidate candidate : byDominance.subList(0, Math.min(maxNotable, byDominance.size())))
+        List<ProfileStat> rows = new ArrayList<>();
+        for(Candidate candidate : byDominance.subList(0, category == null ? Math.min(maxStats, byDominance.size()) : byDominance.size()))
         {
             String statCategory = Player.CATEGORIES.get(candidate.categoryIndex());
             int rank = 1; // ties share the better rank
@@ -237,18 +239,18 @@ public class StatPresentationService
                 }
             }
             int topRanks = (compared + 9) / 10; // the top 10%, rounded up
-            if(notable.size() >= ALWAYS_NOTABLE && rank > topRanks)
+            if(category == null && rows.size() >= ALWAYS_LISTED && rank > topRanks)
             {
                 break; // the list ends at the first one outside the top 10%
             }
             StatWindowType type = classify(statCategory, candidate.key());
-            notable.add(new NotableStat(statCategory, candidate.key(), displayName(candidate.key()), type,
+            rows.add(new ProfileStat(statCategory, candidate.key(), displayName(candidate.key()), type,
                     candidate.value(), format(type, candidate.value()), candidate.total(), rank));
         }
 
         long playTime = player.getCategory("custom").getOrDefault(PLAY_TIME, 0L);
         return new PlayerProfile(player.getUUID().toString(), info.name(), info.kind(), info.skin(), info.ogName(),
-                countNonZero(player), countRecords(player, totals), playTime, formattingService.formatTime(playTime), players.size(), notable);
+                countNonZero(player), countRecords(player, totals), playTime, formattingService.formatTime(playTime), players.size(), rows);
     }
 
     /** A stat with a share of its server total. */

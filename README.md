@@ -25,7 +25,8 @@ in singleplayer.
 - **Players** lists everyone, online players first, with how many statistics they have, how many records they hold (shared ones included) and their dominant statistic:
   the one where they hold the largest share of the server total.
 - Click a player's name or head to open their profile: their skin in 3D (drag it to turn it), play time, records
-  held and their most notable statistics (up to 15, set with `profile.notable-stats`), with links to their NameMC and
+  held, a tab per category listing all their statistics in it, and their most dominant statistics (10, set with `profile.dominant-stats`; **Show more** adds more, up to
+  `profile.dominant-stats-max`, 60), with links to their NameMC and
   laby.net pages.
 - **Bots** shows or hides bots. While they are hidden, records and totals only count real players.
 - **Zeros**, shown on a statistic's ranking, shows or hides players with a value of 0.

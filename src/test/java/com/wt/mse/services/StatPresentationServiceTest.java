@@ -80,7 +80,7 @@ class StatPresentationServiceTest {
     }
 
     @Test
-    void profileHasPlayTimeRecordsAndNotableStats() {
+    void profileHasPlayTimeRecordsAndProfileStats() {
         List<Player> players = players();
         StatPresentationService.PlayerProfile alex = service.getPlayerProfile(players.get(0), players, steveId::equals, info.apply(alexId), 15, null);
 
@@ -90,21 +90,25 @@ class StatPresentationServiceTest {
         assertEquals(72000, alex.playTime());
         assertEquals("1 hr, 0 min, 0 sec", alex.playTimeFormatted());
         assertEquals(2, alex.players());
-        assertEquals(List.of("minecraft:play_time", "minecraft:jump"),
-                alex.notable().stream().map(StatPresentationService.NotableStat::key).toList());
-        assertEquals(StatWindowType.TIME, alex.notable().get(0).type());
-        assertEquals(1, alex.notable().get(0).rank());
-        assertEquals(2, alex.notable().get(1).rank());
+        // jump is rank 2 of 2, outside the top 10%, so only the first stat is listed.
+        assertEquals(List.of("minecraft:play_time"),
+                alex.rows().stream().map(StatPresentationService.ProfileStat::key).toList());
+        assertEquals(StatWindowType.TIME, alex.rows().get(0).type());
+        assertEquals(1, alex.rows().get(0).rank());
+
+        // The first stat is listed whatever the rank in it.
+        StatPresentationService.PlayerProfile steve = service.getPlayerProfile(players.get(1), players, uuid -> false, info.apply(steveId), 15, null);
+        assertEquals(1, steve.rows().size());
     }
 
     @Test
-    void notableStatsEndAtTheFirstOneOutsideTheTopTenPercentAfterTheFirstThree() {
+    void dominantStatsEndAtTheFirstOneOutsideTheTopTenPercentAfterTheFirst() {
         UUID targetId = UUID.fromString("33333333-3333-4333-8333-333333333333");
         Player target = new Player(targetId);
         target.put("custom", "minecraft:a", 100); // 100%, rank 1
         target.put("custom", "minecraft:b", 50);  // 50%, rank 1 shared
-        target.put("custom", "minecraft:c", 40);  // 40%, rank 2: among the first three, so shown anyway
-        target.put("custom", "minecraft:d", 30);  // 30%, rank 2: not in the top 10% of 10 players, so the list ends
+        target.put("custom", "minecraft:c", 40);  // 40%, rank 2: not in the top 10% of 10 players, so the list ends
+        target.put("custom", "minecraft:d", 30);  // 30%, rank 2: after the end
         target.put("custom", "minecraft:e", 20);  // 18%, rank 1: after the end, so not shown
         List<Player> players = new java.util.ArrayList<>(List.of(target));
         for (int i = 0; i < 9; i++) {
@@ -119,8 +123,8 @@ class StatPresentationServiceTest {
         }
 
         StatPresentationService.PlayerProfile profile = service.getPlayerProfile(target, players, uuid -> false, info.apply(targetId), 10, null);
-        assertEquals(List.of("minecraft:a", "minecraft:b", "minecraft:c"),
-                profile.notable().stream().map(StatPresentationService.NotableStat::key).toList());
+        assertEquals(List.of("minecraft:a", "minecraft:b"),
+                profile.rows().stream().map(StatPresentationService.ProfileStat::key).toList());
         assertEquals(3, profile.records()); // a, e, and b shared
     }
 
@@ -145,33 +149,22 @@ class StatPresentationServiceTest {
         }
 
         StatPresentationService.PlayerProfile asBots = service.getPlayerProfile(target, players, bots::contains, info.apply(targetId), 15, null);
-        assertEquals(3, asBots.notable().size()); // d is rank 2 of 2: not in the top 1
+        assertEquals(3, asBots.rows().size()); // d is rank 2 of 2: not in the top 1
         StatPresentationService.PlayerProfile asPlayers = service.getPlayerProfile(target, players, uuid -> false, info.apply(targetId), 15, null);
-        assertEquals(4, asPlayers.notable().size()); // rank 2 of 22 is in the top 3
+        assertEquals(4, asPlayers.rows().size()); // rank 2 of 22 is in the top 3
     }
 
     @Test
-    void notableStatsCanBeOfOneCategory() {
-        UUID targetId = UUID.fromString("33333333-3333-4333-8333-333333333333");
-        Player target = new Player(targetId);
-        target.put("custom", "minecraft:jump", 100);  // 100%, but not mined
-        target.put("mined", "minecraft:stone", 50);   // 50%
-        target.put("mined", "minecraft:dirt", 10);    // 10%
-        target.put("mined", "minecraft:sand", 5);     // 5%, rank 2 of 2: the first three always show
-        target.put("mined", "minecraft:gravel", 1);   // 1%, rank 2 of 2: not in the top 10%, so the list ends
-        Player other = new Player(new UUID(0, 1));
-        other.put("mined", "minecraft:stone", 50);
-        other.put("mined", "minecraft:dirt", 90);
-        other.put("mined", "minecraft:sand", 95);
-        other.put("mined", "minecraft:gravel", 99);
-        List<Player> players = List.of(target, other);
+    void aCategoryListsEveryStatThePlayerHasInItWhateverTheRankOrMaximum() {
+        List<Player> players = players();
+        players.get(0).put("mined", "minecraft:stone", 1);
+        StatPresentationService.PlayerProfile custom = service.getPlayerProfile(players.get(0), players, uuid -> false, info.apply(alexId), 1, "custom");
 
-        StatPresentationService.PlayerProfile mined = service.getPlayerProfile(target, players, uuid -> false, info.apply(targetId), 15, "mined");
-        assertEquals(List.of("minecraft:stone", "minecraft:dirt", "minecraft:sand"),
-                mined.notable().stream().map(StatPresentationService.NotableStat::key).toList());
-        assertEquals(2, mined.records()); // records and the rest of the profile stay for all categories
-        StatPresentationService.PlayerProfile all = service.getPlayerProfile(target, players, uuid -> false, info.apply(targetId), 15, null);
-        assertEquals("minecraft:jump", all.notable().get(0).key());
+        assertEquals(List.of("minecraft:play_time", "minecraft:jump"),
+                custom.rows().stream().map(StatPresentationService.ProfileStat::key).toList());
+        assertEquals(2, custom.rows().get(1).rank());
+        // deaths is 0 for Steve: not one of their stats
+        assertEquals(1, service.getPlayerProfile(players.get(1), players, uuid -> false, info.apply(steveId), 1, "custom").rows().size());
     }
 
     private List<Player> players() {

@@ -37,7 +37,7 @@ export function parseHash() {
 }
 
 /** The API request for a route. */
-/** @param profileCategory only for a profile: the category of the notable stats to show, or '' for all */
+/** @param profileCategory only for a profile: the category to list all stats of, or '' for the dominant ones */
 export function apiUrl(route, includeBots, profileCategory = '') {
     const params = new URLSearchParams();
     let path;

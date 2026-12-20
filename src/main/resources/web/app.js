@@ -178,7 +178,7 @@ async function load() {
     updateStatus(body);
     try {
         if (current.category === PLAYERS) renderPlayers(firstRender);
-        else if (current.category === PROFILE) renderProfile();
+        else if (current.category === PROFILE) renderProfile(firstRender);
         else if (current.stat) renderStat(firstRender);
         else renderCategory(firstRender);
     } catch (error) {

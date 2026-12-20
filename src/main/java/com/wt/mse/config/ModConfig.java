@@ -30,7 +30,8 @@ public record ModConfig(
         int profileRecheckDays,
         int apiDelayMs,
         Boolean offlineUuidsAreBots,
-        int notableStats)
+        int dominantStats,
+        int dominantStatsMax)
 {
     public static final String FILE_NAME = "stats-explorer.properties";
     private static final Logger LOGGER = LoggerFactory.getLogger("stats-explorer");
@@ -93,10 +94,12 @@ public record ModConfig(
             bots.offline-uuids-are-bots=auto
 
             # ---- Player profiles ----
-            # A profile lists up to this many of the player's most notable statistics: those in which they hold the
-            # largest share of the server total. The first 3 always show; after that the list ends at the first one
-            # where the player is not in the top 10% of players.
-            profile.notable-stats=15
+            # A profile lists the player's most dominant statistics: those in which they hold the largest share of the
+            # server total. The first one always shows; after that the list ends at the first one where the player is
+            # not in the top 10% of players. This many are shown at first, and each "Show more" adds as many again.
+            profile.dominant-stats=10
+            # The most statistics a profile's list can reach with "Show more".
+            profile.dominant-stats-max=60
             """;
 
     public static ModConfig defaults()
@@ -185,7 +188,8 @@ public record ModConfig(
                 intValue(p, "profiles.recheck-days", 7, 1, 3650),
                 intValue(p, "profiles.api-delay-ms", 1000, 200, 3_600_000),
                 autoBooleanValue(p, "bots.offline-uuids-are-bots"),
-                intValue(p, "profile.notable-stats", 15, 3, 100));
+                intValue(p, "profile.dominant-stats", 10, 1, 100),
+                intValue(p, "profile.dominant-stats-max", 60, 1, 1000));
     }
 
     /** Resolves {@code bots.offline-uuids-are-bots}: "auto" follows the server's online-mode setting. */

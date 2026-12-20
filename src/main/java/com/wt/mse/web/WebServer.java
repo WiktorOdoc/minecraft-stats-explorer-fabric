@@ -480,7 +480,7 @@ public class WebServer
             }
             case "/api/player" ->
             {
-                // category is optional: it narrows the notable stats down to that category
+                // category is optional: it asks for all the player's stats of that category instead of the dominant ones
                 if(category != null && !Player.isCategory(category))
                 {
                     sendError(exchange, 400, "Unknown category");
@@ -570,7 +570,9 @@ public class WebServer
                 UUID uuid = profilePlayer.getUUID();
                 StatPresentationService.PlayerInfo playerInfo = info.apply(uuid);
                 body.put("profile", presentation.getPlayerProfile(profilePlayer, players,
-                        other -> profiles.kind(other) == PlayerKind.BOT, playerInfo, config.notableStats(), category));
+                        other -> profiles.kind(other) == PlayerKind.BOT, playerInfo, config.dominantStatsMax(), category));
+                body.put("category", category); // left out for the dominant stats
+                body.put("pageSize", config.dominantStats()); // the page shows this many more per "Show more"
                 // The front view uses the same skin as the head; the slim model only belongs to the player's own skin.
                 ProfileService.CachedProfile cached = profiles.getCached(uuid);
                 body.put("slim", profiles.getSkin(uuid) != null && cached != null && cached.slim());

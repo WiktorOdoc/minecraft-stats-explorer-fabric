@@ -54,11 +54,14 @@ class ModConfigTest {
         properties.setProperty("web.http-warnings", "false");
         properties.setProperty("web.allow-editing", "true");
         properties.setProperty("web.request-timeout-seconds", "15");
-        properties.setProperty("profile.notable-stats", "20");
+        properties.setProperty("profile.dominant-stats", "20");
+        properties.setProperty("profile.dominant-stats-max", "80");
 
         ModConfig config = ModConfig.fromProperties(properties);
-        assertEquals(20, config.notableStats());
-        assertEquals(15, ModConfig.fromProperties(new Properties()).notableStats());
+        assertEquals(20, config.dominantStats());
+        assertEquals(80, config.dominantStatsMax());
+        assertEquals(10, ModConfig.fromProperties(new Properties()).dominantStats());
+        assertEquals(60, ModConfig.fromProperties(new Properties()).dominantStatsMax());
         assertEquals(9000, config.port());
         assertFalse(config.httpWarnings());
         assertTrue(config.allowEditing());

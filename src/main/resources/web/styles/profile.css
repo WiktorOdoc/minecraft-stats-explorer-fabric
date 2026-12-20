@@ -129,7 +129,10 @@ svg.profile-skin { padding: 48px 0; } /* the robot head, centred where the body 
 .profile-og-edit { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .profile-og-edit input { width: 16em; padding: 4px 8px; }
 
-.profile-section { margin: 28px 0 12px; font-size: 18px; }
+/* The statistics' tabs. The dominant ones stand apart, like the players list at the top, but without its colour. */
+.profile-card-holder + .tabs { margin-top: 28px; }
+.tabs a.tab-dominant { color: var(--text); font-weight: 600; }
+.show-more { display: block; margin: 12px auto 0; }
 
 /* ---- records ---- */
 

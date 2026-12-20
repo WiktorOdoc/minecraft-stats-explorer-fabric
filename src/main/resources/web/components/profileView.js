@@ -1,5 +1,5 @@
 // A player's profile (#player/<uuid>): their skin, name, OG nick and UUID, play time, records and total stats, and
-// their most notable statistics. Opening one adds a tab for it beside "Players", which stays until it is closed.
+// their statistics in tabs: the most dominant ones, then everything they have in each category. Opening one adds a tab for it beside "Players", which stays until it is closed.
 // With web.allow-editing, the card also sets the OG nick and marks the player as a bot or a player.
 
 import { postJson } from './api.js';
@@ -9,8 +9,8 @@ import { canEdit } from './marking.js';
 import { botIcon, isOfflineUuid } from './player.js';
 import { CATEGORIES, PLAYERS, PROFILE, profileHash, statHash } from './routing.js';
 import { skinModel } from './skinModel.js';
-import { actions, sessionExpired, state } from './state.js';
-import { buildTable, fillTable } from './table.js';
+import { actions, currentRows, sessionExpired, state } from './state.js';
+import { buildTable, fillTable, filterInput } from './table.js';
 
 const TICK_MS = 50;
 /** The same limit as the server's. */
@@ -18,9 +18,9 @@ const MAX_OG_NAME = 32;
 
 const COLUMNS = [
     {
-        key: 'stat', label: 'Statistic', type: 'text', width: '46%', header: () => categoryPicker(),
-        value: row => `${row.category}: ${row.stat}`,
-        cell: row => h('a', { href: statHash(row.category, row.key), text: `${row.category}: ${row.stat}` }),
+        key: 'stat', label: 'Statistic', type: 'text', width: '46%',
+        value: row => statLabel(row),
+        cell: row => h('a', { href: statHash(row.category, row.key), text: statLabel(row) }),
     },
     {
         key: 'value', label: 'Value', type: 'num', width: '27%',
@@ -36,6 +36,11 @@ const COLUMNS = [
 ];
 
 export const PROFILE_SORT = { key: 'percent', dir: 'desc' };
+
+/** With the category in front among the dominant stats; in a category's tab it goes without saying. */
+function statLabel(row) {
+    return state.data && state.data.category ? row.stat : `${row.category}: ${row.stat}`;
+}
 
 // ---- the profile tab ----
 
@@ -57,7 +62,8 @@ export function createProfileTab() {
 export function openProfileTab(uuid) {
     if (tab.dataset.uuid !== uuid) {
         tab.dataset.uuid = uuid;
-        state.profileCategory = ''; // another player starts with all categories again
+        state.profileCategory = ''; // another player starts on the first tab and page again
+        state.profilePages = 1;
         tabLink.textContent = 'Player';
         tabLink.title = uuid;
     }
@@ -73,7 +79,7 @@ function closeProfileTab() {
 
 // ---- the view ----
 
-export function renderProfile() {
+export function renderProfile(firstRender) {
     const profile = state.data.profile;
     const online = (state.data.onlinePlayers || []).includes(profile.uuid);
     tabLink.textContent = profile.name || 'Unknown player';
@@ -82,7 +88,9 @@ export function renderProfile() {
     const ogLine = profile.ogName ? h('p', { className: 'profile-og', text: `OG nick: ${profile.ogName}` }) : null;
     state.groupRows = null;
     state.totalElement = null;
-    el('content').replaceChildren(
+    // Built once per tab; refreshes only replace the card and the rows, so typing in the filter is not interrupted.
+    if (firstRender) buildFrame(profile.uuid);
+    el('content').querySelector('.profile-card-holder').replaceChildren(
         h('section', { className: 'profile-card' },
             skinNode(profile),
             h('div', { className: 'profile-info' },
@@ -100,11 +108,10 @@ export function renderProfile() {
             // Top right, beside the name: the edit buttons, then NameMC with laby.net below it.
             h('div', { className: 'profile-corner' },
                 canEdit() ? editButtons(profile, ogLine) : null,
-                state.data.mojang ? profileLinks(profile.uuid) : null)),
-        h('h3', { className: 'profile-section', text: 'Most notable statistics' }),
-        buildTable(COLUMNS, state.profileCategory
-            ? `No ${state.profileCategory} statistics.` : 'No statistics yet.'));
-    fillTable(profile.notable);
+                state.data.mojang ? profileLinks(profile.uuid) : null)));
+    fillTable(currentRows());
+    const more = currentRows().length < profile.rows.length && !state.data.category;
+    el('content').querySelector('.show-more-holder').replaceChildren(...(more ? [showMoreButton()] : []));
 
     // While they are online, play time counts up between refreshes, like on the rankings.
     clearInterval(state.viewTimer);
@@ -116,17 +123,54 @@ export function renderProfile() {
     }
 }
 
-/** Narrows the notable stats down to one category; they are picked the same way, among that category only. */
-function categoryPicker() {
-    const select = h('select', { className: 'th-select', 'aria-label': 'Category of the notable statistics' },
-        h('option', { value: '', text: 'ALL' }),
-        ...CATEGORIES.map(category => h('option', { value: category, text: category })));
-    select.value = state.profileCategory;
-    select.addEventListener('change', () => {
-        state.profileCategory = select.value;
-        actions.load();
+const DOMINANT_HINT = 'Biggest % of the server total, only within the top 10% of players.';
+
+/** The empty card's place, the tabs, and the open tab's table. */
+function buildFrame(uuid) {
+    const category = state.data.category || '';
+    const tab = (value, label) => {
+        const link = h('a', { href: profileHash(uuid), text: label });
+        link.classList.toggle('tab-dominant', value === '');
+        if (value === '') link.title = DOMINANT_HINT;
+        link.classList.toggle('active', value === category);
+        link.addEventListener('click', event => {
+            event.preventDefault();
+            if (value !== category) openCategory(value);
+        });
+        return link;
+    };
+    el('content').replaceChildren(
+        h('div', { className: 'profile-card-holder' }),
+        h('nav', { className: 'tabs', 'aria-label': 'Statistics of this player' },
+            tab('', 'Most dominant statistics'),
+            h('span', { className: 'tab-divider', 'aria-hidden': 'true' }),
+            ...CATEGORIES.map(value => tab(value, value))),
+        category ? h('div', { className: 'view-header' },
+            h('h2', { text: category.toUpperCase() }),
+            filterInput('Filter statistics…', row => row.stat)) : '',
+        buildTable(COLUMNS, category ? `No ${category} statistics.` : 'No statistics yet.'),
+        h('div', { className: 'show-more-holder' }));
+}
+
+/** Another tab of the same profile. The old one stays on screen until the data for the new one is here. */
+function openCategory(category) {
+    state.profileCategory = category;
+    state.filter = '';
+    state.sort = { ...PROFILE_SORT };
+    state.holdRender = false; // an unsaved OG nick is dropped, as when going elsewhere
+    state.data = null;        // so the answer builds the tab anew
+    actions.load();
+}
+
+/** Shows the next page of dominant stats, which came with the profile: no request is needed. */
+function showMoreButton() {
+    const button = h('button', { type: 'button', className: 'secondary show-more', text: 'Show more' });
+    button.addEventListener('click', () => {
+        state.profilePages++;
+        fillTable(currentRows());
+        if (currentRows().length >= state.data.profile.rows.length) button.remove();
     });
-    return select;
+    return button;
 }
 
 function fact(label, value) {

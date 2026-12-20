@@ -97,7 +97,7 @@ class WebServerTest {
                 new LoginRateLimiter(3, 10_000, 3_600_000), System::currentTimeMillis, 1_000);
 
         SSLContext ssl = https ? TlsContextFactory.selfSigned(dir.resolve("https")) : null;
-        ModConfig config = new ModConfig(0, "127.0.0.1", trustProxy, true, 3, editing, https, "", "", 10, 7, 1000, null, 15);
+        ModConfig config = new ModConfig(0, "127.0.0.1", trustProxy, true, 3, editing, https, "", "", 10, 7, 1000, null, 10, 60);
         skins = new SkinService(dir.resolve("skins"), hash -> {
                     downloads.add(hash);
                     return SkinServiceTest.skinPng(64, 0xFFFF0000, 0);
@@ -192,15 +192,15 @@ class WebServerTest {
         JsonObject alexProfile = json(get("/api/player?uuid=" + ALEX, null)).getAsJsonObject("profile");
         assertEquals("Alex", alexProfile.get("name").getAsString());
         assertEquals(1, alexProfile.get("records").getAsInt());
-        assertEquals(2, alexProfile.getAsJsonArray("notable").size());
+        assertEquals(1, alexProfile.getAsJsonArray("rows").size()); // jump is outside the top 10%
+        // A category's tab has all of them.
+        assertEquals(2, json(get("/api/player?uuid=" + ALEX + "&category=custom", null)).getAsJsonObject("profile").getAsJsonArray("rows").size());
+        assertEquals(400, get("/api/player?uuid=" + ALEX + "&category=nope", null).statusCode());
         JsonObject alexPage = json(get("/api/player?uuid=" + ALEX, null));
         assertTrue(alexPage.get("mojang").getAsBoolean());
         assertFalse(alexPage.has("checked")); // Alex's name is from usercache.json, never confirmed
         assertFalse(alexProfile.has("ogName")); // left out until one is set
-        // The notable stats of one category only; Alex has only custom stats.
-        assertEquals(2, json(get("/api/player?uuid=" + ALEX + "&category=custom", null)).getAsJsonObject("profile").getAsJsonArray("notable").size());
-        assertEquals(0, json(get("/api/player?uuid=" + ALEX + "&category=mined", null)).getAsJsonObject("profile").getAsJsonArray("notable").size());
-        assertEquals(400, get("/api/player?uuid=" + ALEX + "&category=nope", null).statusCode());
+        assertEquals(10, alexPage.get("pageSize").getAsInt());
         // A bot's profile with bots hidden still compares the bot itself with the players.
         assertEquals(2, json(get("/api/player?uuid=" + STEVE + "&bots=0", null)).getAsJsonObject("profile").get("players").getAsInt());
         assertEquals(404, get("/api/player?uuid=" + UUID.randomUUID(), null).statusCode());
