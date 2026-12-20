@@ -110,3 +110,8 @@ Run `./gradlew build`. The jar is created in `build/libs/`.
 ## License
 
 [MIT](LICENSE). Skins, including the default Steve skin, are downloaded from Mojang and are not covered by this license.
+
+## Utilities
+
+Console scripts for finding the nicks behind UUIDs, mainly offline-mode ones, are described in
+[scripts/SCRIPTS.md](scripts/SCRIPTS.md).

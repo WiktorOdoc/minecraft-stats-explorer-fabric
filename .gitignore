@@ -46,3 +46,7 @@ replay_*.log
 # log files written when the tests run
 
 logs/
+
+# utility scripts
+scripts/wordlists/
+__pycache__/
