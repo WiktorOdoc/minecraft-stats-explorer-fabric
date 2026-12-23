@@ -527,10 +527,12 @@ public class WebServer
     private byte[] dataJson(StatsRepository.Snapshot snapshot, String path, String category, String stat,
                             Player profilePlayer, Map<String, String> query)
     {
-        boolean includeBots = !"0".equals(query.get("bots"));
+        // A bot's profile always compares it with everyone: the page hides the bots checkbox there, and this also
+        // covers an address asking for it with bots hidden.
+        boolean includeBots = !"0".equals(query.get("bots"))
+                || profilePlayer != null && profiles.kind(profilePlayer.getUUID()) == PlayerKind.BOT;
 
         // With bots hidden they are left out before anything is computed, so records and totals are players-only.
-        // A profile always includes its own player, even a bot.
         List<Player> allPlayers = snapshot.players();
         List<Player> players = new ArrayList<>(allPlayers.size());
         int botCount = 0;
@@ -541,7 +543,7 @@ public class WebServer
             {
                 botCount++;
             }
-            if(includeBots || !bot || player == profilePlayer)
+            if(includeBots || !bot)
             {
                 players.add(player);
             }

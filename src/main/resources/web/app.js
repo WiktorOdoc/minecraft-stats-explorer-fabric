@@ -185,6 +185,9 @@ async function load() {
 
     const firstRender = state.data === null;
     state.data = body;
+    // A bot's profile always compares it with everyone (the server includes the bots whatever is asked), so the
+    // checkbox would do nothing there.
+    el('bots-label').hidden = current.category === PROFILE && body.profile.kind === 'BOT';
     resetTicks(body);
     updateStatus(body);
     try {

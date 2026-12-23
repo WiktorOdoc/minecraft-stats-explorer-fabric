@@ -201,7 +201,7 @@ class WebServerTest {
         assertFalse(alexPage.has("checked")); // Alex's name is from usercache.json, never confirmed
         assertFalse(alexProfile.has("ogName")); // left out until one is set
         assertEquals(10, alexPage.get("pageSize").getAsInt());
-        // A bot's profile with bots hidden still compares the bot itself with the players.
+        // A bot's profile with bots hidden still compares the bot with everyone (see aBotsProfileIgnoresHiddenBots).
         assertEquals(2, json(get("/api/player?uuid=" + STEVE + "&bots=0", null)).getAsJsonObject("profile").get("players").getAsInt());
         assertEquals(404, get("/api/player?uuid=" + UUID.randomUUID(), null).statusCode());
         assertEquals(404, get("/api/player?uuid=nope", null).statusCode());
@@ -430,6 +430,24 @@ class WebServerTest {
         assertEquals(PlayerKind.PLAYER, profiles.kind(STEVE));
         assertEquals(200, mark(STEVE, "BOT").statusCode());
         assertEquals(PlayerKind.BOT, profiles.kind(STEVE));
+    }
+
+    @Test
+    void aBotsProfileIgnoresHiddenBots() throws Exception {
+        start(false);
+        get("/api/players", null); // loads the stats
+        profiles.markBot(ALEX); // two bots: with bots hidden, Steve would otherwise be compared with no one else
+
+        JsonObject shown = json(get("/api/player?uuid=" + STEVE, null)).getAsJsonObject("profile");
+        JsonObject hidden = json(get("/api/player?uuid=" + STEVE + "&bots=0", null)).getAsJsonObject("profile");
+        assertEquals(2, hidden.get("players").getAsInt());
+        assertEquals(shown, hidden);
+
+        // A real player's profile still follows the setting.
+        profiles.markPlayer(ALEX);
+        assertEquals(1, json(get("/api/player?uuid=" + ALEX + "&bots=0", null)).getAsJsonObject("profile")
+                .get("players").getAsInt());
+        assertEquals(2, json(get("/api/player?uuid=" + ALEX, null)).getAsJsonObject("profile").get("players").getAsInt());
     }
 
     @Test
