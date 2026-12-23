@@ -11,6 +11,19 @@ repositories {
 	// for more information about repositories.
 }
 
+loom {
+	// Give every Minecraft version its own run folder (run/26.3, run/26.4.1, ...), so that switching
+	// minecraft_version in gradle.properties never touches the worlds and settings of another version.
+	runs {
+		server {
+			runDir "run/${project.minecraft_version}"
+		}
+		client {
+			runDir "run/${project.minecraft_version}"
+		}
+	}
+}
+
 dependencies {
 	// To change the versions see the gradle.properties file
 	minecraft "com.mojang:minecraft:${project.minecraft_version}"
