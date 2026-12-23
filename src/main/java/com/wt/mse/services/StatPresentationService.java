@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
@@ -111,10 +112,15 @@ public class StatPresentationService
         return StatWindowType.PLAIN;
     }
 
+    /**
+     * One row per stat of the category. A record several players share is shown as held by the one who comes first in
+     * {@link TieBreak}'s order, so shared records do not all go to the same player.
+     */
     public List<CategoryRow> generateData(String category, Collection<Player> players, Function<UUID, PlayerInfo> info)
     {
         // One pass over the stats players have. Looking up every stat for every player was over 10 times slower.
         Map<String, Totals> byStat = new HashMap<>();
+        TieBreak tieBreak = new TieBreak(players);
         for(Player player : players)
         {
             for(Object2LongMap.Entry<String> entry : Object2LongMaps.fastIterable(player.getCategory(category)))
@@ -122,7 +128,8 @@ public class StatPresentationService
                 Totals stat = byStat.computeIfAbsent(entry.getKey(), key -> new Totals());
                 long value = entry.getLongValue();
                 stat.total += value;
-                if(value > stat.max) //find maximum
+                if(value > stat.max //find maximum
+                        || value == stat.max && stat.recordHolder != null && tieBreak.compare(player, stat.recordHolder) < 0)
                 {
                     stat.max = value;
                     stat.recordHolder = player;
@@ -148,6 +155,12 @@ public class StatPresentationService
         return rows;
     }
 
+    /**
+     * Every player's value of one stat, highest first and equal values above 0 in {@link TieBreak}'s order, so the first
+     * row is the record holder the category tab shows. Players with 0 (or less) keep the order they are given in:
+     * nearly every stat has many of them, often bots, and ordering them would mean counting everyone's records and stats
+     * for almost every ranking. The page's sort is stable, so it keeps this order for equal values.
+     */
     public StatView getPlayerData(String category, String stat, Collection<Player> players, Function<UUID, PlayerInfo> info)
     {
         String key = normalizeStatKey(stat);
@@ -155,9 +168,20 @@ public class StatPresentationService
         List<StatRow> rows = new ArrayList<>(players.size());
         long total = 0L;
 
+        // Each value is looked up once, not on every comparison of the sort.
+        record Ranked(Player player, long value) {}
+        List<Ranked> ordered = new ArrayList<>(players.size());
         for(Player player : players)
         {
-            long value = player.getCategory(category).getOrDefault(key, 0L);
+            ordered.add(new Ranked(player, player.getCategory(category).getOrDefault(key, 0L)));
+        }
+        TieBreak tieBreak = new TieBreak(players);
+        ordered.sort(Comparator.comparingLong(Ranked::value).reversed()
+                .thenComparing((a, b) -> a.value() > 0 ? tieBreak.compare(a.player(), b.player()) : 0));
+        for(Ranked ranked : ordered)
+        {
+            Player player = ranked.player();
+            long value = ranked.value();
             total += value;
             PlayerInfo playerInfo = info.apply(player.getUUID());
             rows.add(new StatRow(player.getUUID().toString(), playerInfo.name(), playerInfo.kind(), playerInfo.skin(),
@@ -257,6 +281,41 @@ public class StatPresentationService
         long playTime = player.getCategory("custom").getOrDefault(PLAY_TIME, 0L);
         return new PlayerProfile(player.getUUID().toString(), info.name(), info.kind(), info.skin(), info.ogName(),
                 countNonZero(player), countRecords(player, totals), playTime, formattingService.formatTime(playTime), players.size(), rows);
+    }
+
+    /**
+     * The order of players with equal values in a stat: fewer records first (counted as in the players list, shared
+     * ones included), then fewer non-zero stats, so a shared record is shown as held by the player with fewer of them.
+     * Players equal in both too keep the order they are given in.
+     * <p>
+     * The counts are only worked out the first time two players are compared, which most stats never need.
+     */
+    private static final class TieBreak
+    {
+        private final Collection<Player> players;
+        private Map<Player, int[]> counts; // {records, stats}
+
+        TieBreak(Collection<Player> players)
+        {
+            this.players = players;
+        }
+
+        int compare(Player a, Player b)
+        {
+            if(counts == null)
+            {
+                StatTotals totals = new StatTotals(players);
+                counts = new IdentityHashMap<>(players.size());
+                for(Player player : players)
+                {
+                    counts.put(player, new int[] {countRecords(player, totals), countNonZero(player)});
+                }
+            }
+            int[] first = counts.get(a);
+            int[] second = counts.get(b);
+            int byRecords = Integer.compare(first[0], second[0]);
+            return byRecords != 0 ? byRecords : Integer.compare(first[1], second[1]);
+        }
     }
 
     /** A stat with a share of its server total. */

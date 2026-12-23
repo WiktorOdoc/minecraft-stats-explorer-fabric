@@ -197,6 +197,30 @@ class StatPresentationServiceTest {
     @Test
     void aTableNeedsOnlyOnePassOverThePlayers() {
         int[] reads = {0};
+        List<CategoryRow> rows = service.generateData("mined", countingPlayers(50, false, reads), info);
+
+        assertEquals(10, reads[0]); // no ties: no records or stats are counted
+        assertEquals(rows.stream().map(CategoryRow::key).sorted().toList(), rows.stream().map(CategoryRow::key).toList());
+        assertEquals(10 * 7 + 45, rows.getFirst().total());
+        assertEquals(new UUID(0, 9).toString(), rows.getFirst().holder().uuid());
+    }
+
+    @Test
+    void tiesCountRecordsAndStatsOnceWhateverTheNumberOfStats() {
+        int[] reads = {0};
+        List<CategoryRow> rows = service.generateData("mined", countingPlayers(50, true, reads), info);
+        int readsFor50 = reads[0];
+        reads[0] = 0;
+        service.generateData("mined", countingPlayers(100, true, reads), info);
+
+        assertEquals(readsFor50, reads[0]);
+        assertEquals(70, rows.getFirst().total());
+        // Everyone has the same records and stats, so the tie goes to the first.
+        assertEquals(new UUID(0, 0).toString(), rows.getFirst().holder().uuid());
+    }
+
+    /** 10 players with {@code stats} stats each, all 7 when {@code tied}, otherwise player i has 7 + i. */
+    private static List<Player> countingPlayers(int stats, boolean tied, int[] reads) {
         List<Player> players = new java.util.ArrayList<>();
         for (int i = 0; i < 10; i++) {
             Player player = new Player(new UUID(0, i)) {
@@ -206,16 +230,101 @@ class StatPresentationServiceTest {
                     return super.getCategory(category);
                 }
             };
-            for (int stat = 0; stat < 50; stat++) player.put("mined", "minecraft:block" + stat, 7);
+            for (int stat = 0; stat < stats; stat++) player.put("mined", "minecraft:block" + stat, tied ? 7 : 7 + i);
+            players.add(player);
+        }
+        return players;
+    }
+
+    @Test
+    void aSharedRecordIsShownAsHeldByThePlayerWithFewerRecordsThenFewerStats() {
+        Player alex = new Player(alexId);                   // first in the list, 3 records (the shared ones included)
+        alex.put("custom", "minecraft:jump", 30);
+        alex.put("mined", "minecraft:stone", 5);
+        alex.put("mined", "minecraft:dirt", 2);
+        Player steve = new Player(steveId);                 // 2 records
+        steve.put("custom", "minecraft:jump", 30);
+        steve.put("mined", "minecraft:dirt", 2);
+        steve.put("mined", "minecraft:stone", 1);
+        List<Player> players = List.of(alex, steve);
+
+        assertEquals(steveId.toString(), holder(players, "custom", "minecraft:jump"));
+        assertEquals(steveId.toString(), holder(players, "mined", "minecraft:dirt"));
+        assertEquals(alexId.toString(), holder(players, "mined", "minecraft:stone")); // not shared
+
+        // Equal records: fewer non-zero stats wins. kim and max share jump and have one more record each (sneak_time
+        // and crouch_one_cm), but kim has 3 non-zero stats and max 2.
+        Player kim = new Player(new UUID(0, 3));
+        kim.put("custom", "minecraft:jump", 30);
+        kim.put("custom", "minecraft:sneak_time", 1);
+        kim.put("custom", "minecraft:walk_one_cm", 1);
+        Player max = new Player(new UUID(0, 4));
+        max.put("custom", "minecraft:jump", 30);
+        max.put("custom", "minecraft:crouch_one_cm", 9);
+        Player lee = new Player(new UUID(0, 5));
+        lee.put("custom", "minecraft:walk_one_cm", 5);
+        assertEquals(new UUID(0, 4).toString(), holder(List.of(kim, max, lee), "custom", "minecraft:jump"));
+    }
+
+    @Test
+    void aRankingListsEqualValuesByFewerRecordsThenFewerStatsAndTheRecordsStillCountForEveryone() {
+        Player alex = new Player(alexId);                   // holds stone: 1 record, 2 stats
+        alex.put("custom", "minecraft:jump", 30);
+        alex.put("mined", "minecraft:stone", 5);
+        Player steve = new Player(steveId);                 // 0 records, 1 stat
+        steve.put("custom", "minecraft:jump", 30);
+        Player sam = new Player(new UUID(0, 3));            // 0 records, 2 stats
+        sam.put("custom", "minecraft:jump", 30);
+        sam.put("mined", "minecraft:stone", 1);
+        Player low = new Player(new UUID(0, 4));
+        low.put("custom", "minecraft:jump", 40);
+        List<Player> players = List.of(alex, steve, sam, low);
+
+        // low has the (unshared) record now: the three 30s follow it, fewest records and stats first.
+        List<String> order = service.getPlayerData("custom", "jump", players, info).rows().stream()
+                .map(StatPresentationService.StatRow::uuid).toList();
+        assertEquals(List.of(new UUID(0, 4).toString(), steveId.toString(), new UUID(0, 3).toString(), alexId.toString()),
+                order);
+
+        // With low gone, the 30s share the record: the holder is the first of the ranking, and every one of them
+        // still counts it.
+        List<Player> shared = List.of(alex, steve, sam);
+        assertEquals(steveId.toString(), holder(shared, "custom", "minecraft:jump"));
+        assertEquals(steveId.toString(), service.getPlayerData("custom", "jump", shared, info).rows().getFirst().uuid());
+        List<StatPresentationService.PlayerSummary> summaries = service.getPlayerSummaries(shared, info);
+        assertEquals(List.of(2, 1, 1), summaries.stream().map(StatPresentationService.PlayerSummary::records).toList());
+    }
+
+    @Test
+    void playersWithoutTheStatKeepTheirOrderAndCostNoRecordCounting() {
+        int[] reads = {0};
+        List<Player> players = new java.util.ArrayList<>();
+        for (int i = 0; i < 10; i++) {
+            Player player = new Player(new UUID(0, i)) {
+                @Override
+                public it.unimi.dsi.fastutil.objects.Object2LongMap<String> getCategory(String category) {
+                    reads[0]++;
+                    return super.getCategory(category);
+                }
+            };
+            // Everyone has other stats (and so records to count), but only players 2 and 5 have stone.
+            player.put("mined", "minecraft:dirt", i + 1);
+            if (i == 2) player.put("mined", "minecraft:stone", 5);
+            if (i == 5) player.put("mined", "minecraft:stone", 9);
             players.add(player);
         }
 
-        List<CategoryRow> rows = service.generateData("mined", players, info);
+        List<String> order = service.getPlayerData("mined", "stone", players, info).rows().stream()
+                .map(StatPresentationService.StatRow::uuid).toList();
 
-        assertEquals(10, reads[0]);
-        assertEquals(rows.stream().map(CategoryRow::key).sorted().toList(), rows.stream().map(CategoryRow::key).toList());
-        assertEquals(70, rows.getFirst().total());
-        assertEquals(new UUID(0, 0).toString(), rows.getFirst().holder().uuid()); // a tie goes to the first
+        assertEquals(10, reads[0]); // each value read once, and the eight 0s never counted anyone's records
+        assertEquals(java.util.stream.IntStream.of(5, 2, 0, 1, 3, 4, 6, 7, 8, 9).mapToObj(i -> new UUID(0, i).toString())
+                .toList(), order);
+    }
+
+    private String holder(List<Player> players, String category, String key) {
+        return service.generateData(category, players, info).stream().filter(row -> row.key().equals(key))
+                .findFirst().orElseThrow().holder().uuid();
     }
 
     @Test
