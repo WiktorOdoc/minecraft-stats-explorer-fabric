@@ -51,9 +51,16 @@ const AVERAGE_HINTS = {
     kill_death_ratio: 'Everything killed, players included, divided by deaths of any kind. No deaths counts as 1.',
 };
 
-/** What an average is made of, for a popup on its name; empty, which shows none, for other statistics. */
+const TOTAL_HINTS = {
+    distance_on_foot: 'Walking, sprinting, crouching, swimming, walking on and under water, and climbing.',
+    block_interactions: 'Opening containers, inspecting hoppers, droppers and dispensers, using workstations '
+        + '(crafting table, furnace, anvil, ...) and enchanting.',
+};
+
+/** What an average or a less obvious total is made of, for a popup on its name; empty, which shows none, otherwise. */
 export function statHint(category, stat) {
-    return (category === 'averages' && AVERAGE_HINTS[stat]) || '';
+    if (category === 'averages') return AVERAGE_HINTS[stat] || '';
+    return (category === 'totals' && TOTAL_HINTS[stat]) || '';
 }
 
 /**

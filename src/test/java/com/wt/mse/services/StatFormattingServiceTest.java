@@ -26,5 +26,8 @@ class StatFormattingServiceTest {
         assertTrue(formattingService.isDistanceStat("custom", "minecraft:walk_one_cm"));
         assertFalse(formattingService.isTimeStat("mined", "minecraft:play_time"));
         assertFalse(formattingService.isDistanceStat("custom", "minecraft:jump"));
+        assertTrue(formattingService.isDistanceStat("totals", "minecraft:distance"));
+        assertTrue(formattingService.isDistanceStat("totals", "minecraft:distance_on_foot"));
+        assertFalse(formattingService.isDistanceStat("totals", "minecraft:block_interactions"));
     }
 }

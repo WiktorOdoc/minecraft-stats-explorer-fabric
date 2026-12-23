@@ -19,7 +19,7 @@ public class StatFormattingService
     public boolean isDistanceStat(String category, String stat)
     {
         return "custom".equals(category) && stat.endsWith("_one_cm")
-                || Player.TOTALS.equals(category) && "minecraft:distance".equals(stat);
+                || Player.TOTALS.equals(category) && stat.startsWith("minecraft:distance"); // distance, distance_on_foot
     }
 
     public boolean isRatioStat(String category, String stat)

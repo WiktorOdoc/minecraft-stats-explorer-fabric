@@ -33,8 +33,51 @@ class DerivedStatsTest {
         Player player = player(1);
         derived.apply(player); // again: replaced, not added
 
-        assertEquals(Map.of("minecraft:distance", 105L, "minecraft:used", 9L, "minecraft:blocks_placed", 7L,
-                "minecraft:killed", 4L), Map.copyOf(player.getCategory(Player.TOTALS)));
+        assertEquals(Map.of("minecraft:distance", 105L, "minecraft:distance_on_foot", 100L, "minecraft:used", 9L,
+                "minecraft:blocks_placed", 7L, "minecraft:killed", 4L), Map.copyOf(player.getCategory(Player.TOTALS)));
+    }
+
+    @Test
+    void distanceOnFootLeavesOutFallingFlyingAndRiding() {
+        Player player = new Player(new UUID(0, 1));
+        for (String onFoot : List.of("walk", "sprint", "crouch", "swim", "walk_on_water", "walk_under_water", "climb")) {
+            player.put("custom", "minecraft:" + onFoot + "_one_cm", 1);
+        }
+        for (String other : List.of("fall", "fly", "aviate", "boat", "horse", "happy_ghast", "some_new_mount")) {
+            player.put("custom", "minecraft:" + other + "_one_cm", 100);
+        }
+        derived.apply(player);
+
+        assertEquals(7, player.getCategory(Player.TOTALS).getLong("minecraft:distance_on_foot"));
+        assertEquals(707, player.getCategory(Player.TOTALS).getLong("minecraft:distance"));
+    }
+
+    @Test
+    void blockInteractionsCountContainersWorkstationsAndEnchantingButNotOneClickUses() {
+        Player player = new Player(new UUID(0, 1));
+        for (String counted : List.of("open_chest", "open_barrel", "open_shulker_box", "open_enderchest",
+                "trigger_trapped_chest", "inspect_hopper", "inspect_dropper", "inspect_dispenser",
+                "interact_with_crafting_table", "interact_with_anvil", "interact_with_campfire",
+                "interact_with_some_new_workstation", "enchant_item")) {
+            player.put("custom", "minecraft:" + counted, 1);
+        }
+        for (String left : List.of("bell_ring", "tune_noteblock", "play_noteblock", "eat_cake_slice", "fill_cauldron",
+                "use_cauldron", "clean_armor", "pot_flower", "play_record", "sleep_in_bed", "talked_to_villager")) {
+            player.put("custom", "minecraft:" + left, 100);
+        }
+        derived.apply(player);
+
+        assertEquals(13, player.getCategory(Player.TOTALS).getLong("minecraft:block_interactions"));
+    }
+
+    @Test
+    void noInteractionsOrWalkingMeansNoSuchTotals() {
+        Player player = new Player(new UUID(0, 1));
+        player.put("custom", "minecraft:boat_one_cm", 50);
+        player.put("custom", "minecraft:bell_ring", 3);
+        derived.apply(player);
+
+        assertEquals(Map.of("minecraft:distance", 50L), Map.copyOf(player.getCategory(Player.TOTALS)));
     }
 
     @Test
@@ -87,7 +130,9 @@ class DerivedStatsTest {
         assertEquals(0, profile.rows().stream().filter(row -> row.category().equals(Player.TOTALS)).count());
 
         var totals = service.getPlayerProfile(players.get(1), players, uuid -> false, info, 1, Player.TOTALS).rows();
-        assertEquals(4, totals.size());
+        assertEquals(5, totals.size()); // distance, distance on foot, used, blocks placed, killed
+        assertEquals(StatWindowType.DISTANCE, totals.stream().filter(row -> row.key().equals("minecraft:distance_on_foot"))
+                .findFirst().orElseThrow().type());
         var distance = totals.stream().filter(row -> row.key().equals("minecraft:distance")).findFirst().orElseThrow();
         assertEquals(1, distance.rank()); // the page shows the trophy for this
         assertEquals(StatWindowType.DISTANCE, distance.type());
