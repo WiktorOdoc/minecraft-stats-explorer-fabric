@@ -19,6 +19,7 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.permissions.PermissionCheck;
 import net.minecraft.server.permissions.Permissions;
 
 import java.io.IOException;
@@ -48,34 +49,35 @@ public final class MseCommand
     public static void register(CommandDispatcher<CommandSourceStack> dispatcher, Supplier<ExplorerRuntime> runtime)
     {
         dispatcher.register(Commands.literal("mse")
-                // Checked on the permission set directly: Commands.LEVEL_OWNERS no longer exists in 26.4.
-                .requires(source -> source.permissions().hasPermission(Permissions.COMMANDS_OWNER))
+                // Commands.LEVEL_OWNERS no longer exists in 26.4, and since 26.4 Fabric API rejects custom lambdas
+                // in requires(): the check has to be one of vanilla's permission checks.
+                .requires(Commands.hasPermission(new PermissionCheck.Require(Permissions.COMMANDS_OWNER)))
                 .then(Commands.literal("setpassword")
                         .executes(context -> setPassword(context.getSource(), runtime.get(), ""))
-                        .then(Commands.argument("password", StringArgumentType.greedyString())
+                        .then(Commands.argument("password", CommandArguments.greedyString())
                                 .executes(context -> setPassword(context.getSource(), runtime.get(),
                                         StringArgumentType.getString(context, "password")))))
                 .then(Commands.literal("reloadcache")
                         .executes(context -> reloadCache(context.getSource(), runtime.get())))
                 .then(Commands.literal("markbot")
-                        .then(Commands.argument("player", StringArgumentType.word())
-                                .suggests((context, builder) -> suggestPlayers(runtime.get(), builder))
+                        .then(Commands.argument("player", CommandArguments.word())
+                                .suggests(CommandArguments.suggestions(builder -> suggestPlayers(runtime.get(), builder)))
                                 .executes(context -> mark(context.getSource(), runtime.get(),
                                         StringArgumentType.getString(context, "player"), true))))
                 .then(Commands.literal("markplayer")
-                        .then(Commands.argument("player", StringArgumentType.word())
-                                .suggests((context, builder) -> suggestPlayers(runtime.get(), builder))
+                        .then(Commands.argument("player", CommandArguments.word())
+                                .suggests(CommandArguments.suggestions(builder -> suggestPlayers(runtime.get(), builder)))
                                 .executes(context -> mark(context.getSource(), runtime.get(),
                                         StringArgumentType.getString(context, "player"), false))))
                 .then(Commands.literal("bots")
                         .executes(context -> listBots(context.getSource(), runtime.get())))
                 .then(Commands.literal("add")
-                        .then(Commands.argument("player", StringArgumentType.word())
-                                .suggests((context, builder) -> suggestPlayers(runtime.get(), builder))
+                        .then(Commands.argument("player", CommandArguments.word())
+                                .suggests(CommandArguments.suggestions(builder -> suggestPlayers(runtime.get(), builder)))
                                 // "custom:aviate_one_cm" is read as an identifier; its namespace is the category.
                                 .then(Commands.argument("stat", IdentifierArgument.id())
-                                        .suggests((context, builder) -> suggestStats(builder))
-                                        .then(Commands.argument("amount", LongArgumentType.longArg())
+                                        .suggests(CommandArguments.suggestions(builder -> suggestStats(builder)))
+                                        .then(Commands.argument("amount", CommandArguments.longArg())
                                                 .executes(context -> addToStat(context.getSource(), runtime.get(),
                                                         StringArgumentType.getString(context, "player"),
                                                         IdentifierArgument.getId(context, "stat"),
@@ -84,11 +86,11 @@ public final class MseCommand
                         .executes(context -> listAdjustments(context.getSource(), runtime.get())))
                 // Works whatever web.allow-editing says: the page's setting is about visitors, this is the owner.
                 .then(Commands.literal("setognick")
-                        .then(Commands.argument("player", StringArgumentType.word())
-                                .suggests((context, builder) -> suggestPlayers(runtime.get(), builder))
+                        .then(Commands.argument("player", CommandArguments.word())
+                                .suggests(CommandArguments.suggestions(builder -> suggestPlayers(runtime.get(), builder)))
                                 .executes(context -> setOgName(context.getSource(), runtime.get(),
                                         StringArgumentType.getString(context, "player"), ""))
-                                .then(Commands.argument("ognick", StringArgumentType.greedyString())
+                                .then(Commands.argument("ognick", CommandArguments.greedyString())
                                         .executes(context -> setOgName(context.getSource(), runtime.get(),
                                                 StringArgumentType.getString(context, "player"),
                                                 StringArgumentType.getString(context, "ognick")))))));
